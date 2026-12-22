@@ -597,7 +597,14 @@ void ModuleIO::ctrl_scf_lcao(UnitCell& ucell,
         }
         if (inp.out_mat_h_vh[0])
         {
-            ModuleIO::write_h_vh(h_params);
+            if (pw_rho != pw_rhod)
+            {
+                ModuleBase::WARNING_QUIT("ctrl_scf_lcao", "out_mat_h_vh requires a single charge grid.");
+            }
+            // Limit the additional real-space file to the requested Hartree term.
+            auto vh_params = h_params;
+            vh_params.also_hR = true;
+            ModuleIO::write_h_vh(vh_params);
         }
         if (inp.out_mat_h_vxc[0])
         {

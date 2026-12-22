@@ -107,6 +107,25 @@ python3 tests/integrate/tools/check_librpa_hartree.py off/OUT.librpa --baseline 
 python3 tests/integrate/tools/check_librpa_hartree.py on/OUT.librpa --baseline base/OUT.librpa
 ```
 
+## Native AO Hartree reference
+
+For a scalar or collinear LCAO calculation on a single charge grid,
+`out_mat_h_vh 1` writes the grid-integrated AO Hartree operator in Ry.
+The SCF output directory contains `vh1_nao.csr` and, for two spins,
+`vh2_nao.csr`. The dense files follow the existing `vhkk<k>_nao.txt`
+naming convention with `s1` and `s2` suffixes on the k index for two spins.
+The total charge generates the same Hartree potential for both spins.
+The Fourier convention is `V(k) = sum_R exp(+2 pi i k.R) V(R)` for reduced k.
+The CSR writer keeps its existing sparsity threshold. The dedicated LibRPA
+coefficients and auxiliary metric are independent of these native files.
+
+For a small full-mesh SCF run with the LibRPA sampling file, check the
+Fourier sum with the following command. Append `--nspin 2` for both spin files.
+
+```bash
+python3 tests/integrate/tools/check_native_hartree.py OUT.example OUT.librpa/bz_sampling_out
+```
+
 ## CPU parallelism for the shrunk auxiliary basis
 
 For a v1 export with a shrunk basis, ABACUS Fourier transforms the small–small

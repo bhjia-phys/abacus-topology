@@ -110,28 +110,38 @@ static void write_hk_common(hamilt::HContainer<double>& hR,
                             const int nspin,
                             const int istep,
                             const bool append,
-                            const int* iat2iwt,
-                            const int nat)
+                            const int ispin,
+                            const bool local_layout)
 {
     const int nspin_k = (nspin == 2 ? 2 : 1);
     const int nks = kv.get_nks() / nspin_k;
     const int nlocal = PARAM.globalv.nlocal;
     const bool gamma_only = PARAM.globalv.gamma_only_local;
     const std::string global_out_dir = PARAM.globalv.global_out_dir;
-    const bool out_app_flag = PARAM.inp.out_app_flag;
+    const auto& input = PARAM.inp;
+    const bool out_app_flag = input.out_app_flag;
+    // The native Hartree reference must follow save_mat's distributed layout.
+    // Preserve the existing storage convention of the other component writers.
+    const bool column_major = local_layout && ModuleBase::GlobalFunc::IS_COLUMN_MAJOR_KS_SOLVER(input.ks_solver);
+    const int local_ld = column_major ? pv.nrow : pv.ncol;
+    const int leading_dimension = local_layout ? local_ld : nlocal;
+    const int order = column_major ? 1 : 0;
+    const std::size_t rows = local_layout ? pv.nrow : nlocal;
+    const std::size_t columns = local_layout ? pv.ncol : nlocal;
 
     for (int ik = 0; ik < nks; ++ik)
     {
         const ModuleBase::Vector3<double>& kvec_d = kv.kvec_d[ik];
 
-        std::vector<std::complex<double>> hk_global(nlocal * nlocal, 0);
-        hamilt::folding_HR(hR, hk_global.data(), kvec_d, nlocal, 0);
+        std::vector<std::complex<double>> hk(rows * columns, 0);
+        hamilt::folding_HR(hR, hk.data(), kvec_d, leading_dimension, order);
+        const int spin_k = ik + ispin * nks;
 
         const int out_label = 1;
         std::string fname = ModuleIO::filename_output(global_out_dir,
                                                       prefix,
                                                       "nao",
-                                                      ik,
+                                                      spin_k,
                                                       kv.ik2iktot,
                                                       nspin,
                                                       kv.get_nkstot(),
@@ -140,7 +150,7 @@ static void write_hk_common(hamilt::HContainer<double>& hR,
                                                       gamma_only,
                                                       istep);
         ModuleIO::save_mat(istep,
-                           hk_global.data(),
+                           hk.data(),
                            nlocal,
                            false,
                            8,
@@ -181,7 +191,7 @@ void write_h_t(WriteHParams& params)
             tmp_ekinetic(nullptr, kv.kvec_d, &hR_tmp, &ucell, orb_cutoff, &gd, two_center_bundle.kinetic_orb.get());
         tmp_ekinetic.contributeHR();
 
-        write_hk_common(hR_tmp, "tk", ucell, pv, kv, nspin, istep, append, iat2iwt, nat);
+        write_hk_common(hR_tmp, "tk", ucell, pv, kv, nspin, istep, append, 0, false);
 
         if (also_hR)
         {
@@ -226,7 +236,7 @@ void write_h_vnl(WriteHParams& params)
                                                                             two_center_bundle.overlap_orb_beta.get());
         tmp_nonlocal.contributeHR();
 
-        write_hk_common(hR_tmp, "vnlk", ucell, pv, kv, nspin, istep, append, iat2iwt, nat);
+        write_hk_common(hR_tmp, "vnlk", ucell, pv, kv, nspin, istep, append, 0, false);
 
         if (also_hR)
         {
@@ -266,7 +276,7 @@ void write_h_vl(WriteHParams& params)
         const double* v_local = pot->get_fixed_v(); // local pp, no Hxc
         ModuleGint::cal_gint_vl(v_local, &hR_tmp);
 
-        write_hk_common(hR_tmp, "vlk", ucell, pv, kv, nspin, istep, append, iat2iwt, nat);
+        write_hk_common(hR_tmp, "vlk", ucell, pv, kv, nspin, istep, append, 0, false);
 
         if (also_hR)
         {
@@ -309,7 +319,7 @@ void write_h_vh(WriteHParams& params)
 
         ModuleGint::cal_gint_vl(&v_h(ispin, 0), &hR_tmp);
 
-        write_hk_common(hR_tmp, "vhk", ucell, pv, kv, nspin, istep, append, iat2iwt, nat);
+        write_hk_common(hR_tmp, "vhk", ucell, pv, kv, nspin, istep, append, ispin, true);
 
         if (also_hR)
         {
@@ -365,7 +375,7 @@ void write_h_vxc(WriteHParams& params)
 
         ModuleGint::cal_gint_vl(&v_xc(ispin, 0), &hR_tmp);
 
-        write_hk_common(hR_tmp, "vxck", ucell, pv, kv, nspin, istep, append, iat2iwt, nat);
+        write_hk_common(hR_tmp, "vxck", ucell, pv, kv, nspin, istep, append, 0, false);
 
         if (also_hR)
         {
@@ -403,7 +413,7 @@ static void write_h_exx_impl(const UnitCell& ucell,
         hamilt::reallocate_hcontainer(Hexxs, &hR_tmp);
         RI_2D_Comm::add_HexxR(ispin, alpha, Hexxs, pv, PARAM.globalv.npol, hR_tmp, nullptr);
 
-        write_hk_common(hR_tmp, "vexxk", ucell, pv, kv, nspin, istep, append, iat2iwt, nat);
+        write_hk_common(hR_tmp, "vexxk", ucell, pv, kv, nspin, istep, append, 0, false);
 
         if (also_hR)
         {
