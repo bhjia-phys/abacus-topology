@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include <complex>
 #include <vector>
 #include <array>
@@ -267,6 +268,67 @@ TEST(RhogSymmetrySoc, SpinConventionCoupling)
             EXPECT_NEAR(mFp.z, mrot.z, TOL) << "g=" << g;
         }
     }
+}
+
+// C3z on a hexagonal lattice couples x and y. In fractional coordinates
+// the direct and reciprocal rotations differ even for this proper rotation.
+TEST(RhogSymmetrySoc, HexagonalThreefoldProjection)
+{
+    const double sine = std::sqrt(3.0) / 2.0;
+    const ModuleBase::Matrix3 lattice(1, 0, 0, -0.5, sine, 0, 0, 0, 1);
+    const ModuleBase::Matrix3 identity(1, 0, 0, 0, 1, 0, 0, 0, 1);
+    const ModuleBase::Matrix3 rotation(0, 1, 0, -1, -1, 0, 0, 0, 1);
+    const std::array<ModuleBase::Matrix3, 3> group = {identity, rotation, rotation * rotation};
+    ModuleSymmetry::Symmetry symm;
+    symm.epsilon = 1e-6;
+    symm.nrot = 3;
+    symm.nrotk = 3;
+    symm.ncell = 1;
+    symm.ptrans = {ModuleBase::Vector3<double>(0, 0, 0)};
+    std::array<ModuleBase::Matrix3, 3> spin;
+    for (int g = 0; g < 3; ++g)
+    {
+        symm.gmatrix[g] = group[g];
+        symm.kgmatrix[g] = group[g].Inverse().Transpose();
+        symm.gtrans[g] = ModuleBase::Vector3<double>(0, 0, 0);
+        const auto cartesian = lattice.Inverse() * group[g] * lattice;
+        spin[g] = ModuleSymmetry::SpinRotation::spin_so3(cartesian);
+    }
+    EXPECT_NEAR(spin[1].e12, -sine, TOL);
+    EXPECT_NEAR(spin[1].e22, -0.5, TOL);
+
+    std::vector<int> mapping(NXYZ);
+    for (int i = 0; i < NXYZ; ++i)
+    {
+        mapping[i] = i;
+    }
+    std::vector<std::complex<double>> x(NXYZ);
+    std::vector<std::complex<double>> y(NXYZ);
+    std::vector<std::complex<double>> z(NXYZ);
+    fill_density(x, y, z);
+    x[0] = 0.0;
+    y[0] = 1.0;
+    z[0] = 1.0;
+    symm.rhog_symmetry_nspin4(x.data(), y.data(), z.data(), spin.data(), mapping.data(),
+                              N, N, N, N, N, N, nullptr, nullptr, nullptr, -1);
+
+    // Only the axial component of the uniform moment can survive.
+    EXPECT_NEAR(std::abs(x[0]), 0.0, TOL);
+    EXPECT_NEAR(std::abs(y[0]), 0.0, TOL);
+    EXPECT_NEAR(std::abs(z[0] - 1.0), 0.0, TOL);
+    double transverse_norm = 0.0;
+    for (int i = 0; i < NXYZ; ++i)
+    {
+        // Independent reciprocal action (h,k,l) -> (-h-k,h,l) mod N.
+        const int h = i / (N * N);
+        const int k = (i / N) % N;
+        const int target = (((2 * N - h - k) % N) * N + h) * N + i % N;
+        transverse_norm += std::norm(x[i]) + std::norm(y[i]);
+        EXPECT_NEAR(std::abs(x[target] + 0.5 * x[i] + sine * y[i]), 0.0, TOL);
+        EXPECT_NEAR(std::abs(y[target] - sine * x[i] + 0.5 * y[i]), 0.0, TOL);
+        EXPECT_NEAR(std::abs(z[target] - z[i]), 0.0, TOL);
+    }
+    EXPECT_GT(transverse_norm, TOL);
 }
 
 int main(int argc, char** argv)
