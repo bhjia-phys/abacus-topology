@@ -273,6 +273,10 @@ AddTest(
   SOURCES file_reader_test.cpp
 )
 
+configure_file(
+  ${ABACUS_SOURCE_DIR}/source_io/test/support/SR_compact.csr
+  ${CMAKE_CURRENT_BINARY_DIR}/support/SR_compact.csr COPYONLY
+)
 AddTest(
   TARGET MODULE_BASE_csr_reader
   LIBS parameter base device

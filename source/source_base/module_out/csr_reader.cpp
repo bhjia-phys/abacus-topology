@@ -70,29 +70,6 @@ bool contains_token(const std::string& line, const std::string& token)
     return line.find(token) != std::string::npos;
 }
 
-int parse_last_integer(const std::string& line, const std::string& context)
-{
-    std::stringstream parser(line);
-    int value = 0;
-    bool found = false;
-    while (!parser.eof())
-    {
-        if (parser >> value)
-        {
-            found = true;
-            continue;
-        }
-        parser.clear();
-        std::string dummy;
-        parser >> dummy;
-    }
-    if (!found)
-    {
-        ModuleBase::WARNING_QUIT(context, "Failed to parse integer from line: " + line);
-    }
-    return value;
-}
-
 void read_next_payload_line(FileReader& reader)
 {
     do
@@ -111,6 +88,10 @@ void read_numeric_block(FileReader& reader, std::vector<Tvalue>& buffer)
         while (count < buffer.size() && (reader.ss >> buffer[count]))
         {
             ++count;
+        }
+        if (reader.ss.fail() && !reader.ss.eof())
+        {
+            ModuleBase::WARNING_QUIT("csrFileReader::parseFile", "Invalid CSR numeric block");
         }
     }
 }
@@ -134,140 +115,70 @@ void csrFileReader<T>::parseFile()
         ModuleBase::WARNING_QUIT("csrFileReader::parseFile", "File is not open");
     }
 
-    std::string tmp_string;
-
+    // Both formats start with the step. Consume the second line only once.
     readLine();
-    step = parse_last_integer(ss.str(), "csrFileReader::parseFile");
-
-    // Read the step and detect file flavor.
+    step = parse_last_int_token(ss.str());
     readLine();
-    const std::string first_line = ss.str();
-    const bool compact_format = first_line.rfind("STEP:", 0) == 0;
-    if (compact_format)
+    if (contains_token(ss.str(), "Matrix Dimension"))
     {
-        step = parse_last_int_token(first_line);
-
-        readLine();
         matrixDimension = parse_last_int_token(ss.str());
-
         readLine();
         numberOfR = parse_last_int_token(ss.str());
     }
     else
     {
-        ss >> tmp_string >> tmp_string >> tmp_string >> step;
-
-        // Read the title
+        // The title has already been read. The verbose format includes
+        // the spin count and spin index before the dimensions.
         readLine();
-        // Read the total spin
         readLine();
-        // Read the spin index
         readLine();
-
-        // Read the matrix dimension
+        matrixDimension = parse_last_int_token(ss.str());
         readLine();
-        ss >> matrixDimension;
-
-        // Read the number of R
+        numberOfR = parse_last_int_token(ss.str());
         readLine();
-        ss >> numberOfR;
-        readLine();
-
-        // Read cell
         read_ucell();
-
-        // Read CSR format
-        readLine();
-        readLine();
-        readLine();
-        readLine();
-        readLine();
-        readLine();
-        readLine();
-        readLine();
-        readLine(); // read the last line of CSR format
+    }
+    if (matrixDimension <= 0 || numberOfR < 0)
+    {
+        ModuleBase::WARNING_QUIT("csrFileReader::parseFile", "Invalid CSR dimensions");
     }
 
-    // Read the matrices
-    // Note: ss already contains the first R-block line from the skip loop above
-    for (int i = 0; i < numberOfR; i++)
+    for (int i = 0; i < numberOfR; ++i)
     {
+        // Representation notes and CSR column labels are optional.
+        read_next_payload_line(*this);
         std::vector<int> RCoord(3);
         int nonZero = 0;
-
-        if (!compact_format)
+        if (!(ss >> RCoord[0] >> RCoord[1] >> RCoord[2] >> nonZero) || nonZero < 0)
         {
-            readLine();
+            ModuleBase::WARNING_QUIT("csrFileReader::parseFile", "Invalid CSR translation record");
         }
-        readLine();
-        ss >> RCoord[0] >> RCoord[1] >> RCoord[2] >> nonZero;
         RCoordinates.push_back(RCoord);
-
         std::vector<T> csr_values(nonZero);
         std::vector<int> csr_col_ind(nonZero);
-        std::vector<int> csr_row_ptr(matrixDimension + 1);
+        std::vector<int> csr_row_ptr(static_cast<std::size_t>(matrixDimension) + 1);
+        read_numeric_block(*this, csr_values);
+        read_numeric_block(*this, csr_col_ind);
+        read_numeric_block(*this, csr_row_ptr);
 
-        // read CSR values
-        if (!compact_format)
+        if (csr_row_ptr.front() != 0 || csr_row_ptr.back() != nonZero)
         {
-            readLine();
+            ModuleBase::WARNING_QUIT("csrFileReader::parseFile", "Inconsistent CSR row pointers");
         }
-        readLine();
-	size_t count1 = 0;
-        while (count1 < nonZero)
+        for (int row = 0; row < matrixDimension; ++row)
         {
-            if (ss.eof() || ss.fail())
+            if (csr_row_ptr[row] > csr_row_ptr[row + 1])
             {
-                readLine();
-	    }
-            if (ss >> csr_values[count1])
-            {
-                count1++;
+                ModuleBase::WARNING_QUIT("csrFileReader::parseFile", "Decreasing CSR row pointers");
             }
-	}
-        // std::cout << "count1=" << count1 << std::endl;
-
-        // read CSR column indices
-        if (!compact_format)
-        {
-            readLine();
         }
-        readLine();
-
-	size_t count2 = 0;
-        while (count2 < nonZero)
+        for (const int column : csr_col_ind)
         {
-            if (ss.eof() || ss.fail())
+            if (column < 0 || column >= matrixDimension)
             {
-                readLine();
-	    }
-            if (ss >> csr_col_ind[count2])
-            {
-                count2++;
+                ModuleBase::WARNING_QUIT("csrFileReader::parseFile", "CSR column out of range");
             }
-	}
-        // std::cout << "count2=" << count2 << std::endl;
-
-        // read row pointers
-        if (!compact_format)
-        {
-            readLine();
         }
-        readLine();
-
-	size_t count3 = 0;
-        while (count3 < matrixDimension + 1)
-        {
-            if (ss.eof() || ss.fail())
-            {
-                readLine();
-	    }
-            if (ss >> csr_row_ptr[count3])
-            {
-                count3++;
-            }
-	}
-        // std::cout << "count3=" << count3 << std::endl;
 
         // create sparse matrix
         SparseMatrix<T> matrix(matrixDimension, matrixDimension);

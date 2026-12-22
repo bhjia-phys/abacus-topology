@@ -376,6 +376,12 @@ TEST(WriteHsRCompatibility, GammaFoldedHeaderKeepsCsrReadable)
     ASSERT_EQ(reader.getNumberOfR(), 1);
     EXPECT_EQ(reader.getMatrixDimension(), 2);
     EXPECT_EQ(reader.getRCoordinate(0), std::vector<int>({0, 0, 0}));
+    EXPECT_EQ(reader.getStep(), 1);
+    auto restored = reader.getMatrix(0);
+    EXPECT_DOUBLE_EQ(restored(0, 0), 1.0);
+    EXPECT_DOUBLE_EQ(restored(0, 1), 0.0);
+    EXPECT_DOUBLE_EQ(restored(1, 0), 0.5);
+    EXPECT_DOUBLE_EQ(restored(1, 1), 2.0);
 
     std::remove(filename.c_str());
 }
