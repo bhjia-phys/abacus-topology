@@ -2150,6 +2150,40 @@ If EXX(exact exchange) is calculated (i.e. dft_fuctional==hse/hf/pbe0/scan0 or r
         this->add_item(item);
     }
     {
+        Input_Item item("out_librpa_hartree");
+        item.annotation = "export periodic Hartree data for LibRPA reader v1";
+        item.category = "Output information";
+        item.type = "Boolean";
+        item.description = "Write separate physical-translation Cs and the bare periodic Gamma "
+                           "Hartree metric without G=0 on the charge grid. Requires LCAO, rpa=true, "
+                           "out_librpa_reader_version=1, nspin=1 or 2, symmetry=-1, kpar=1, "
+                           "gamma_only=false, exx_ewald_dimension=3 and a full grid containing Gamma. "
+                           "Use a fresh output directory. The dense metric is intended for small cells.";
+        item.default_value = "False";
+        item.unit = "";
+        item.set_availability("basis_type==lcao and rpa==true and out_librpa_reader_version==1");
+        read_sync_bool(input.out_librpa_hartree);
+        item.check_value = [](const Input_Item& item, const Parameter& para) {
+            const auto& in = para.input;
+#ifndef __EXX
+            if (in.out_librpa_hartree)
+            {
+                ModuleBase::WARNING_QUIT("ReadInput", item.label + " requires a LibRI-enabled build.");
+            }
+#endif
+            if (in.out_librpa_hartree
+                && (in.basis_type != "lcao" || !in.rpa || in.out_librpa_reader_version != 1
+                    || (in.nspin != 1 && in.nspin != 2) || in.symmetry != "-1" || in.kpar != 1
+                    || in.gamma_only || in.exx_ewald_dimension != 3))
+            {
+                ModuleBase::WARNING_QUIT("ReadInput",
+                                         item.label + " requires LCAO RPA reader v1, nspin=1 or 2, "
+                                         "symmetry=-1, kpar=1, gamma_only=false and exx_ewald_dimension=3.");
+            }
+        };
+        this->add_item(item);
+    }
+    {
         Input_Item item("out_librpa_abf_overlap");
         item.annotation = "output raw active-ABF overlap for LibRPA v1 PSD diagnostics";
         item.category = "Output information";

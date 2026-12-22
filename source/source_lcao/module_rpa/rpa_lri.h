@@ -28,6 +28,7 @@
 class Parallel_Orbitals;
 class K_Vectors;
 class Input_para;
+namespace ModulePW { class PW_Basis; }
 template <typename Tdata> class Exx_LRI;
 
 namespace ModuleRI
@@ -44,6 +45,8 @@ struct RpaLriRuntime
     int nproc;
     int abfs_lmax;
     std::ofstream& log;
+    const ModulePW::PW_Basis* rho_basis;
+    int hartree_gamma;
 };
 
 } // namespace ModuleRI
@@ -127,6 +130,13 @@ template <typename T, typename Tdata> class RPA_LRI
                           std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs,
                           std::string filename,
                           Exx_LRI<double>* exx_lri);
+    void out_coulomb_range_v1(const UnitCell& ucell,
+                              std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs,
+                              const std::string& filename,
+                              Exx_LRI<double>* exx_lri,
+                              int first,
+                              int end);
+    void out_hartree_metric(const UnitCell& ucell, Exx_LRI<double>* exx_lri);
     void out_librpa_basis_v1(const UnitCell& ucell,
                              Exx_LRI<double>* exx_lri,
                              const std::string& aux_filename = "basis_aux_out",

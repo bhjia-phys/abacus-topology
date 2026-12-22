@@ -52,6 +52,61 @@ spatial block compatible with scalar and magnetic groups while giving a SOC-
 aware LibRPA reader the complete operation table. Readers that do not consume
 the optional spin block can stop after the spatial rows.
 
+## Optional periodic Hartree files for scalar and collinear QSGW
+
+For a small 3D LCAO calculation built with LibRI, use a fresh output directory,
+a single charge grid and a full unshifted mesh containing Gamma. For example,
+add these settings to a scalar SCF input.
+
+```text
+basis_type                  lcao
+nspin                       1
+symmetry                   -1
+gamma_only                  0
+kpar                        1
+rpa                         1
+out_librpa_reader_version   1
+exx_ewald_dimension         3
+out_librpa_hartree          1
+```
+
+The default is off. The exporter also supports collinear `nspin=2`.
+The one-pool condition applies at export. LCAO solvers with temporary
+diagonalization pools restore the full grid before this check.
+Use a different directory for each MPI layout or basis choice. Disabling
+the switch leaves files from previous runs in place. The native AO output
+`out_mat_h_vh` is independent of this switch.
+
+The additional files use the existing reader-v1 layouts. The exporter saves
+the fitted coefficients before folding physical lattice translations onto
+the Born–von Karman mesh. For the active fit it writes exactly one
+`v1_coulomb_hartree_iq_<iq>_rank0.dat` at the one-based Gamma index.
+The metric sums the Fourier products of the same auxiliary functions with
+weight `4*pi/(volume*|G|^2)` in Hartree units on the charge grid, omitting
+G=0. Every rank holds a dense real matrix. The work scales as the number
+of plane waves times the square of the active auxiliary dimension.
+
+| LibRPA setting | Full basis | Shrunk active basis |
+| --- | --- | --- |
+| `prefix_lri_coeff_hartree` | `v1_Cs_hartree_data_` | `v1_Cs_hartree_shrinked_data_` |
+| `prefix_coul_hartree` | `v1_coulomb_hartree_iq_` | `v1_coulomb_hartree_iq_` |
+
+With shrink enabled, the exporter also keeps the parent physical coefficients.
+Pair the active metric with the active coefficients. Set the ordinary v1
+prefixes `prefix_lri_coeff_shrink = v1_Cs_shrinked_data_` and
+`prefix_shrink_sinvS = v1_shrink_sinvS_` in a compatible LibRPA driver.
+Keep the ordinary folded Cs and full and cut Coulomb files for GW.
+
+For a small deterministic case, run the unmodified producer and both switch
+settings with identical inputs and MPI layout. Pass the three output directories
+to the regression checker. An optional `--reference` on the enabled run checks
+a matched independent Hartree dataset across rank layouts.
+
+```bash
+python3 tests/integrate/tools/check_librpa_hartree.py off/OUT.librpa --baseline base/OUT.librpa --off
+python3 tests/integrate/tools/check_librpa_hartree.py on/OUT.librpa --baseline base/OUT.librpa
+```
+
 ## CPU parallelism for the shrunk auxiliary basis
 
 For a v1 export with a shrunk basis, ABACUS Fourier transforms the small–small

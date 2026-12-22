@@ -5,6 +5,7 @@
 
 #ifndef RPA_LRI_HPP
 #define RPA_LRI_HPP
+#include "hartree_reference.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -1347,6 +1348,14 @@ void RPA_LRI<T, Tdata>::output_cut_coulomb_cs(const UnitCell& ucell, Exx_LRI<dou
     Vs_period.clear();
     Vs_period.swap(tmp);
 
+    if (this->runtime.input.out_librpa_hartree)
+    {
+        this->out_hartree_metric(ucell, exx_lri_rpa);
+        // Keep distinct physical translations for Hartree even on a small BvK mesh.
+        const bool shrink = this->info.shrink_abfs_pca_thr >= 0.0;
+        const std::string prefix = shrink ? "v1_Cs_hartree_shrinked_data_" : "v1_Cs_hartree_data_";
+        this->out_Cs_v1(ucell, Cs, prefix);
+    }
     this->Cs_period = RI::RI_Tools::cal_period(Cs, period);
     this->Cs_period = exx_lri_rpa->exx_lri.post_2D.set_tensors_map2(this->Cs_period);
 
@@ -1775,6 +1784,10 @@ void RPA_LRI<T, Tdata>::cal_large_Cs(const UnitCell& ucell, const LCAO_Orbitals&
     }
 
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Cs = std::get<0>(Cs_dCs);
+    if (this->runtime.input.out_librpa_hartree)
+    {
+        this->out_Cs_v1(ucell, Cs, "v1_Cs_hartree_data_");
+    }
     this->Cs_period = RI::RI_Tools::cal_period(Cs, period);
     this->Cs_period = exx_cut_coulomb->exx_lri.post_2D.set_tensors_map2(this->Cs_period);
     if (this->runtime.input.out_librpa_reader_version == 1)
@@ -3425,13 +3438,65 @@ void RPA_LRI<T, Tdata>::out_coulomb_k_v1(const UnitCell& ucell,
                                          std::string filename,
                                          Exx_LRI<double>* exx_lri)
 {
+    const int count = this->runtime.input.nspin == 2 ? p_kv->get_nks() / 2 : p_kv->get_nks();
+    this->out_coulomb_range_v1(ucell, Vs, filename, exx_lri, 0, count);
+}
+
+template <typename T, typename Tdata>
+void RPA_LRI<T, Tdata>::out_hartree_metric(const UnitCell& ucell, Exx_LRI<double>* exx_lri)
+{
+    const int gamma = this->runtime.hartree_gamma;
+
+    // Match the unpermuted Spencer fit, including any active-basis transformation.
+    const auto& selected = this->info.shrink_abfs_pca_thr >= 0.0 ? this->abfs_shrink : this->abfs;
+    const auto range = ModuleBase::Element_Basis_Index::construct_range(selected);
+    const auto index = ModuleBase::Element_Basis_Index::construct_index(range);
+    const auto metric = HartreeReference::coulomb_q0(ucell, *this->runtime.rho_basis, selected, index);
+    if (this->runtime.rank != 0)
+    {
+        return;
+    }
+
+    std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> blocks;
+    int begin_i = 0;
+    for (int i = 0; i < ucell.nat; ++i)
+    {
+        const int ni = index[ucell.iat2it[i]].count_size;
+        int begin_j = begin_i;
+        for (int j = i; j < ucell.nat; ++j)
+        {
+            const int nj = index[ucell.iat2it[j]].count_size;
+            RI::Tensor<Tdata> block({static_cast<std::size_t>(ni), static_cast<std::size_t>(nj)});
+            for (int mu = 0; mu < ni; ++mu)
+            {
+                for (int nu = 0; nu < nj; ++nu)
+                {
+                    block(mu, nu) = metric(begin_i + mu, begin_j + nu);
+                }
+            }
+            blocks[i][{j, {0, 0, 0}}] = std::move(block);
+            begin_j += nj;
+        }
+        begin_i += ni;
+    }
+    const int end = gamma + 1;
+    this->out_coulomb_range_v1(ucell, blocks, "v1_coulomb_hartree_iq_", exx_lri, gamma, end);
+}
+
+template <typename T, typename Tdata>
+void RPA_LRI<T, Tdata>::out_coulomb_range_v1(const UnitCell& ucell,
+                                             std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs,
+                                             const std::string& filename,
+                                             Exx_LRI<double>* exx_lri,
+                                             const int first,
+                                             const int end)
+{
     ModuleBase::TITLE("DFT_RPA_interface", "out_coulomb_k_v1");
     ModuleBase::timer::tick("RPA_LRI", "out_coulomb_k_v1");
 
     const auto basis_method = this->select_coulomb_basis_method_(exx_lri);
     const auto atom_naux = this->collect_atom_naux_(ucell, exx_lri);
     const int all_mu = RpaLriDetail::sum_int_vector(atom_naux);
-    const int nks_tot = this->runtime.input.nspin == 2 ? static_cast<int>(p_kv->get_nks()) / 2 : p_kv->get_nks();
     const std::size_t natoms = static_cast<std::size_t>(ucell.nat);
 
     struct V1Block
@@ -3443,7 +3508,7 @@ void RPA_LRI<T, Tdata>::out_coulomb_k_v1(const UnitCell& ucell,
         RI::Tensor<std::complex<double>> tensor;
     };
 
-    for (int ik = 0; ik != nks_tot; ++ik)
+    for (int ik = first; ik != end; ++ik)
     {
         std::vector<V1Block> blocks;
         for (auto& Ip: Vs)

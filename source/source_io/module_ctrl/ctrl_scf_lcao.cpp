@@ -37,6 +37,7 @@
 #endif
 #ifdef __EXX
 #include "source_lcao/module_ri/exx_lri_interface.h" // use EXX codes
+#include "source_lcao/module_rpa/hartree_reference.h"
 #include "source_lcao/module_rpa/rpa_lri.h"           // use RPA code
 #include "source_lcao/module_rpa/module_delta_st/sternheimer_abacus_st_smoke.h"
 #endif
@@ -800,6 +801,19 @@ void ModuleIO::ctrl_scf_lcao(UnitCell& ucell,
     ModuleRI::SternheimerOrbitalSet sternheimer_rpa_abfs;
     if (inp.rpa)
     {
+        int hartree_gamma = -1;
+        if (inp.out_librpa_hartree)
+        {
+            if (pw_rho == nullptr || pw_rhod != pw_rho)
+            {
+                ModuleBase::WARNING_QUIT("ctrl_scf_lcao", "out_librpa_hartree requires a single charge grid.");
+            }
+            hartree_gamma = HartreeReference::gamma_index(kv, inp.nspin);
+            if (hartree_gamma < 0)
+            {
+                ModuleBase::WARNING_QUIT("ctrl_scf_lcao", "out_librpa_hartree requires a full mesh containing Gamma.");
+            }
+        }
         const ModuleRI::RpaLriRuntime rpa_runtime = {
             inp,
             global_out_dir,
@@ -807,7 +821,9 @@ void ModuleIO::ctrl_scf_lcao(UnitCell& ucell,
             GlobalV::MY_RANK,
             GlobalV::NPROC,
             exx_info.info_ri.abfs_Lmax,
-            GlobalV::ofs_running};
+            GlobalV::ofs_running,
+            pw_rho,
+            hartree_gamma};
         RPA_LRI<TK, double> rpa_lri_double(exx_info.info_ri, rpa_runtime);
         rpa_lri_double.postSCF(ucell, MPI_COMM_WORLD, *dm, pelec, kv, orb, pv, *psi);
         if (inp.out_sternheimer_librpa || inp.out_sternheimer_siab)

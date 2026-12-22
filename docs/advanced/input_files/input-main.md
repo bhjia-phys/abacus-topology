@@ -205,6 +205,7 @@
     - [restart\_save](#restart_save)
     - [rpa](#rpa)
     - [out\_librpa\_reader\_version](#out_librpa_reader_version)
+    - [out\_librpa\_hartree](#out_librpa_hartree)
     - [out\_librpa\_abf\_overlap](#out_librpa_abf_overlap)
     - [out\_pchg](#out_pchg)
     - [out\_wfc\_norm](#out_wfc_norm)
@@ -2437,6 +2438,13 @@
 - **Availability**: *Numerical atomic orbital basis with rpa=True.*
 - **Description**: Select the ABACUS output format for files consumed by LibRPA. 0 writes the legacy text files, and 1 writes LibRPA reader-v1 binary files directly.
 - **Default**: 0
+
+### out_librpa_hartree
+
+- **Type**: Boolean
+- **Availability**: *[`basis_type`](#basis_type)==lcao and [`rpa`](#rpa)==true and [`out_librpa_reader_version`](#out_librpa_reader_version)==1*
+- **Description**: Write separate physical-translation Cs and the bare periodic Gamma Hartree metric without G=0 on the charge grid. Requires LCAO, rpa=true, out_librpa_reader_version=1, nspin=1 or 2, symmetry=-1, kpar=1, gamma_only=false, exx_ewald_dimension=3 and a full grid containing Gamma. Use a fresh output directory. The dense metric is intended for small cells.
+- **Default**: False
 
 ### out_librpa_abf_overlap
 

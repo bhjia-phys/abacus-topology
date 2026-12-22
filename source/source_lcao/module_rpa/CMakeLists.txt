@@ -3,6 +3,7 @@ if(NOT ENABLE_LIBRI)
 endif()
 
 add_library(rpa OBJECT
+  hartree_reference.cpp
   rpa_abfs_preorthogonalization.cpp
   rpa_overlap.cpp
   rpa_overlap_writer.cpp
