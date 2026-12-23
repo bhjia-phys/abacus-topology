@@ -2157,7 +2157,9 @@ If EXX(exact exchange) is calculated (i.e. dft_fuctional==hse/hf/pbe0/scan0 or r
         item.description = "Write separate physical-translation Cs and the bare periodic Gamma "
                            "Hartree metric without G=0 on the charge grid. Requires LCAO, rpa=true, "
                            "out_librpa_reader_version=1, nspin=1 or 2, symmetry=-1, kpar=1, "
-                           "gamma_only=false, exx_ewald_dimension=3 and a full grid containing Gamma. "
+                           "gamma_only=false, exx_ewald_dimension=2 or 3 and a full grid containing Gamma. "
+                           "For exx_ewald_dimension=2 this exports the bare 3D periodic supercell metric "
+                           "matching ABACUS periodic DFT Hartree (intended for neutral zero-dipole symmetric slabs). "
                            "Use a fresh output directory. The dense metric is intended for small cells.";
         item.default_value = "False";
         item.unit = "";
@@ -2174,11 +2176,11 @@ If EXX(exact exchange) is calculated (i.e. dft_fuctional==hse/hf/pbe0/scan0 or r
             if (in.out_librpa_hartree
                 && (in.basis_type != "lcao" || !in.rpa || in.out_librpa_reader_version != 1
                     || (in.nspin != 1 && in.nspin != 2) || in.symmetry != "-1" || in.kpar != 1
-                    || in.gamma_only || in.exx_ewald_dimension != 3))
+                    || in.gamma_only || (in.exx_ewald_dimension != 2 && in.exx_ewald_dimension != 3)))
             {
                 ModuleBase::WARNING_QUIT("ReadInput",
                                          item.label + " requires LCAO RPA reader v1, nspin=1 or 2, "
-                                         "symmetry=-1, kpar=1, gamma_only=false and exx_ewald_dimension=3.");
+                                         "symmetry=-1, kpar=1, gamma_only=false and exx_ewald_dimension=2 or 3.");
             }
         };
         this->add_item(item);

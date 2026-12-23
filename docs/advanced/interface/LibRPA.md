@@ -54,9 +54,9 @@ the optional spin block can stop after the spatial rows.
 
 ## Optional periodic Hartree files for scalar and collinear QSGW
 
-For a small 3D LCAO calculation built with LibRI, use a fresh output directory,
+For a small 3D or 2D-supercell LCAO calculation built with LibRI, use a fresh output directory,
 a single charge grid and a full unshifted mesh containing Gamma. For example,
-add these settings to a scalar SCF input.
+add these settings to a scalar SCF input (using `exx_ewald_dimension 2` for strict-2D GW).
 
 ```text
 basis_type                  lcao
@@ -66,9 +66,15 @@ gamma_only                  0
 kpar                        1
 rpa                         1
 out_librpa_reader_version   1
-exx_ewald_dimension         3
+exx_ewald_dimension         3   # or 2 for strict-2D GW
 out_librpa_hartree          1
 ```
+
+When `exx_ewald_dimension` is `2`, the exporter still writes the bare 3D periodic
+supercell Gamma metric without `G=0`, matching ABACUS's periodic DFT Hartree potential
+(equivalent up to a constant potential shift to open-boundary 2D Hartree for neutral,
+zero-dipole symmetric slabs; polar slabs with a net out-of-plane dipole remain outside
+this scope).
 
 The default is off. The exporter also supports collinear `nspin=2`.
 The one-pool condition applies at export. LCAO solvers with temporary

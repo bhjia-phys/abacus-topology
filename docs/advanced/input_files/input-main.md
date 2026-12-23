@@ -2443,7 +2443,7 @@
 
 - **Type**: Boolean
 - **Availability**: *[`basis_type`](#basis_type)==lcao and [`rpa`](#rpa)==true and [`out_librpa_reader_version`](#out_librpa_reader_version)==1*
-- **Description**: Write separate physical-translation Cs and the bare periodic Gamma Hartree metric without G=0 on the charge grid. Requires LCAO, rpa=true, out_librpa_reader_version=1, nspin=1 or 2, symmetry=-1, kpar=1, gamma_only=false, exx_ewald_dimension=3 and a full grid containing Gamma. Use a fresh output directory. The dense metric is intended for small cells.
+- **Description**: Write separate physical-translation Cs and the bare periodic Gamma Hartree metric without G=0 on the charge grid. Requires LCAO, rpa=true, out_librpa_reader_version=1, nspin=1 or 2, symmetry=-1, kpar=1, gamma_only=false, exx_ewald_dimension=2 or 3 and a full grid containing Gamma. For exx_ewald_dimension=2 this exports the bare 3D periodic supercell metric matching ABACUS periodic DFT Hartree (intended for neutral zero-dipole symmetric slabs). Use a fresh output directory. The dense metric is intended for small cells.
 - **Default**: False
 
 ### out_librpa_abf_overlap
