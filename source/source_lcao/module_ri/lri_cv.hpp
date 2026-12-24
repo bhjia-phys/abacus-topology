@@ -83,6 +83,16 @@ void LRI_CV<Tdata>::set_orbitals(
 	ModuleBase::timer::tick("LRI_CV", "set_orbitals");
 }
 
+template<typename Tdata>
+void LRI_CV<Tdata>::set_index_abfs(
+	const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> &abfs_in,
+	const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new)
+{
+	const ModuleBase::Element_Basis_Index::Range
+		range_abfs = ModuleBase::Element_Basis_Index::construct_range( abfs_in );
+	this->index_abfs = ModuleBase::Element_Basis_Index::construct_index( range_abfs, abfs_old_to_new );
+}
+
 template <typename Tdata>
 double LRI_CV<Tdata>::cal_V_Rcut(const int it0, const int it1) {
     return this->abfs_ccp_rcut[it0] + this->lcaos_rcut[it1];

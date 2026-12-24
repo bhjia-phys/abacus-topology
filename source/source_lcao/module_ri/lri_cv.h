@@ -43,6 +43,9 @@ public:
 		std::shared_ptr<ORB_gaunt_table> MGT,
         const bool& init_C,
 		const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new = {});
+	void set_index_abfs(
+		const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> &abfs_in,
+		const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new = {});
 	inline std::map<TA,std::map<TAC,RI::Tensor<Tdata>>>
 	cal_Vs(
 		const UnitCell &ucell,

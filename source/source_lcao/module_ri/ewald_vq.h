@@ -66,6 +66,15 @@ class Ewald_Vq
               const int& ewald_dimension_in = 3,
               const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new = {});
 
+    void init_direct(
+        const UnitCell& ucell,
+        const MPI_Comm& mpi_comm_in,
+        const K_Vectors* kv_in,
+        const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& abfs_in,
+        const std::map<Conv_Coulomb_Pot_K::Coulomb_Type, std::vector<std::map<std::string,std::string>>>& coulomb_param_in,
+        const int& ewald_dimension_in = 3,
+        const ModuleBase::Element_Basis_Index::IndexPermutation& abfs_old_to_new = {});
+
     void init_ions(const UnitCell& ucell, const std::array<Tcell, Ndim>& period_Vs_NAO);
 
     inline double get_exact_ccp_rmesh_times() const { return this->exact_ccp_rmesh_times; }

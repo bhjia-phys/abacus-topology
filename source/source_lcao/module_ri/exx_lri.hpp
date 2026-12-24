@@ -1232,7 +1232,8 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 						  const UnitCell &ucell,
 						  const K_Vectors &kv_in,
 						  const LCAO_Orbitals& orb,
-						  const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& abfs_in)
+						  const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& abfs_in,
+						  const bool init_C)
 {
 	ModuleBase::TITLE("Exx_LRI","init");
 	ModuleBase::timer::start("Exx_LRI", "init");
@@ -1307,7 +1308,7 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 			                                         exact_ccp_rmesh_times);
 		this->exx_objs[settings_list.first].cv.set_orbitals(ucell, orb,
 															this->lcaos, this->abfs, this->exx_objs[settings_list.first].abfs_ccp,
-															this->info.kmesh_times, this->MGT, settings_list.second.first,
+															this->info.kmesh_times, this->MGT, settings_list.second.first && init_C,
 															this->abfs_old_to_new_per_type );
 				if (settings_list.first == Conv_Coulomb_Pot_K::Coulomb_Method::Ewald)
 				{
@@ -1322,6 +1323,65 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 			}
 
 	ModuleBase::timer::end("Exx_LRI", "init");
+}
+
+template<typename Tdata>
+void Exx_LRI<Tdata>::init_direct(const MPI_Comm &mpi_comm_in,
+								 const UnitCell &ucell,
+								 const K_Vectors &kv_in,
+								 const LCAO_Orbitals& orb,
+								 const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& abfs_in)
+{
+	ModuleBase::TITLE("Exx_LRI", "init_direct");
+	ModuleBase::timer::start("Exx_LRI", "init_direct");
+
+	this->mpi_comm = mpi_comm_in;
+	this->p_kv = &kv_in;
+	this->orb_cutoff_ = orb.cutoffs();
+
+	this->abfs = abfs_in;
+	Exx_Abfs::Construct_Orbs::filter_empty_orbs(this->abfs);
+	Exx_Abfs::Construct_Orbs::print_orbs_size(ucell, this->abfs, this->runtime.log);
+
+	for (size_t T = 0; T != this->abfs.size(); ++T)
+	{
+		this->abfs_Lmax_ = std::max(this->abfs_Lmax_, static_cast<int>(this->abfs[T].size()) - 1);
+	}
+
+	this->exx_objs.clear();
+	this->abfs_old_to_new_per_type.clear();
+	this->abfs_long_prefix_size_per_type.clear();
+	this->coulomb_settings = RI_Util::update_coulomb_settings(this->info.coulomb_param, ucell, this->p_kv);
+	const bool rotated_n0_requested
+		= this->info.rotate_abfs
+		  && this->info.coul_moment
+		  && this->coulomb_settings.find(Conv_Coulomb_Pot_K::Coulomb_Method::Ewald) != this->coulomb_settings.end();
+	this->use_rotated_n0_long_range = rotated_n0_requested;
+	if (this->use_rotated_n0_long_range)
+	{
+		const auto permutation = ExxLriDetail::build_long_prefix_permutation(
+			this->abfs, this->info.multip_moments_threshold);
+		this->abfs_old_to_new_per_type = permutation.old_to_new_by_type;
+		this->abfs_long_prefix_size_per_type = permutation.long_prefix_size_by_type;
+	}
+
+	for (const auto& settings_list : this->coulomb_settings)
+	{
+		this->exx_objs[settings_list.first].cv.set_index_abfs(this->abfs, this->abfs_old_to_new_per_type);
+		if (settings_list.first == Conv_Coulomb_Pot_K::Coulomb_Method::Ewald)
+		{
+			this->exx_objs[settings_list.first].evq.init_direct(
+				ucell,
+				this->mpi_comm,
+				this->p_kv,
+				this->abfs,
+				settings_list.second.second,
+				this->info.ewald_dimension,
+				this->abfs_old_to_new_per_type);
+		}
+	}
+
+	ModuleBase::timer::end("Exx_LRI", "init_direct");
 }
 
 template <typename Tdata>

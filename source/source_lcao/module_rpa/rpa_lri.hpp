@@ -1423,10 +1423,8 @@ void RPA_LRI<T, Tdata>::output_ewald_coulomb(const UnitCell& ucell, const K_Vect
     if (!exx_full_coulomb)
         exx_full_coulomb.reset(new Exx_LRI<double>(local_info, make_exx_lri_runtime()));
 
-    if (this->info.shrink_abfs_pca_thr >= 0.0)
-        exx_full_coulomb->init(mpi_comm, ucell, kv, orb, this->abfs_shrink);
-    else
-        exx_full_coulomb->init(mpi_comm, ucell, kv, orb, this->abfs);
+    const auto& selected_abfs
+        = (this->info.shrink_abfs_pca_thr >= 0.0) ? this->abfs_shrink : this->abfs;
 
     const auto write_strict_2d_coulomb_head_sidecar = [&]() {
         if (this->info.ewald_dimension != 2 || this->runtime.rank != 0)
@@ -1494,6 +1492,10 @@ void RPA_LRI<T, Tdata>::output_ewald_coulomb(const UnitCell& ucell, const K_Vect
                 "Direct Coulomb output is incompatible with legacy Ewald split diagnostics.");
         }
 
+        // Direct reciprocal/mixed-Fourier Coulomb needs only the auxiliary basis
+        // metadata and Ewald parameters; skip building unused real-space tables.
+        exx_full_coulomb->init_direct(mpi_comm, ucell, kv, orb, selected_abfs);
+
         const bool use_shrink = this->info.shrink_abfs_pca_thr >= 0.0;
         this->out_librpa_basis_v1(ucell,
                                   exx_full_coulomb.get(),
@@ -1523,9 +1525,13 @@ void RPA_LRI<T, Tdata>::output_ewald_coulomb(const UnitCell& ucell, const K_Vect
 
         exx_full_coulomb.reset();
         RpaLriDetail::trim_malloc_cache();
-        ModuleBase::timer::tick("RPA_LRI", "output_ewald_coulomb");
+        ModuleBase::timer::end("RPA_LRI", "output_ewald_coulomb");
         return;
     }
+
+    // cal_ewald_coulomb never constructs Cs (it ends with Cs.clear()), so skip
+    // building the unused Matrix_Orbs21 (m_abfslcaos_lcaos) radial tables.
+    exx_full_coulomb->init(mpi_comm, ucell, kv, orb, selected_abfs, /*init_C=*/false);
 
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_full_IJR;
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Cs;

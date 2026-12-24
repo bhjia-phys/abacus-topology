@@ -209,6 +209,97 @@ void Ewald_Vq<Tdata>::init(const UnitCell& ucell,
 }
 
 template <typename Tdata>
+void Ewald_Vq<Tdata>::init_direct(
+    const UnitCell& ucell,
+    const MPI_Comm& mpi_comm_in,
+    const K_Vectors* kv_in,
+    const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& abfs_in,
+    const std::map<Conv_Coulomb_Pot_K::Coulomb_Type, std::vector<std::map<std::string,std::string>>>& coulomb_param_in,
+    const int& ewald_dimension_in,
+    const ModuleBase::Element_Basis_Index::IndexPermutation& abfs_old_to_new)
+{
+    ModuleBase::TITLE("Ewald_Vq", "init_direct");
+    ModuleBase::timer::start("Ewald_Vq", "init_direct");
+
+    this->mpi_comm = mpi_comm_in;
+    this->p_kv = kv_in;
+    this->nks0 = this->p_kv->get_nkstot_nospin();
+    this->kvec_c.resize(this->nks0);
+    if (this->p_kv->kvec_c_full.size() >= static_cast<std::size_t>(this->nks0))
+    {
+        for (int ik = 0; ik != this->nks0; ++ik)
+        {
+            this->kvec_c[static_cast<std::size_t>(ik)] = this->p_kv->kvec_c_full[static_cast<std::size_t>(ik)];
+        }
+    }
+    this->coulomb_param = coulomb_param_in;
+    this->ewald_dimension = ewald_dimension_in;
+    if (this->ewald_dimension != 2 && this->ewald_dimension != 3)
+    {
+        ModuleBase::WARNING_QUIT("Ewald_Vq::init_direct", "ewald_dimension must be 2 or 3");
+    }
+
+    this->abfs = abfs_in;
+    this->abfs_Lmax = 0;
+    for (const auto& type_orbs : abfs_in)
+    {
+        this->abfs_Lmax = std::max(this->abfs_Lmax, static_cast<int>(type_orbs.size()) - 1);
+    }
+    this->abfs_old_to_new = abfs_old_to_new;
+    this->bare_multipole_scale = 0.0;
+    const auto fock_params = this->coulomb_param.find(Conv_Coulomb_Pot_K::Coulomb_Type::Fock);
+    if (fock_params != this->coulomb_param.end())
+    {
+        for (const auto& param: fock_params->second)
+        {
+            const auto alpha = param.find("alpha");
+            if (alpha != param.end() && !alpha->second.empty())
+            {
+                this->bare_multipole_scale += std::stod(alpha->second);
+            }
+        }
+    }
+
+    const ModuleBase::Element_Basis_Index::Range range_abfs = ModuleBase::Element_Basis_Index::construct_range(abfs_in);
+    this->index_abfs = ModuleBase::Element_Basis_Index::construct_index(range_abfs, abfs_old_to_new);
+
+    this->atoms_vec.resize(ucell.nat);
+    std::iota(this->atoms_vec.begin(), this->atoms_vec.end(), 0);
+    this->nmp = {this->p_kv->nmp[0], this->p_kv->nmp[1], this->p_kv->nmp[2]};
+    if (this->ewald_dimension == 2)
+    {
+        const double eps = 1e-10;
+        const ModuleBase::Vector3<double> a1 = ucell.a1;
+        const ModuleBase::Vector3<double> a2 = ucell.a2;
+        const ModuleBase::Vector3<double> a3 = ucell.a3;
+        const double a3_norm = a3.norm();
+        if (this->nmp[2] != 1)
+        {
+            ModuleBase::WARNING_QUIT("Ewald_Vq::init_direct", "2D Ewald requires nkz = 1");
+        }
+        for (size_t ik = 0; ik != this->p_kv->kvec_c_full.size(); ++ik)
+        {
+            if (std::abs(this->p_kv->kvec_c_full[ik].z) > eps)
+            {
+                ModuleBase::WARNING_QUIT("Ewald_Vq::init_direct", "2D Ewald requires zero k-point offset along z");
+            }
+        }
+        if (std::abs(a1.z) > eps || std::abs(a2.z) > eps || std::abs(a3.x) > eps || std::abs(a3.y) > eps
+            || std::abs(a1 * a3) > eps * a1.norm() * a3_norm
+            || std::abs(a2 * a3) > eps * a2.norm() * a3_norm)
+        {
+            ModuleBase::WARNING_QUIT("Ewald_Vq::init_direct", "2D Ewald requires a slab cell with the non-periodic direction along z");
+        }
+        if (PARAM.inp.cal_force || PARAM.inp.cal_stress)
+        {
+            ModuleBase::WARNING_QUIT("Ewald_Vq::init_direct", "2D Ewald force/stress derivatives are not implemented");
+        }
+    }
+
+    ModuleBase::timer::end("Ewald_Vq", "init_direct");
+}
+
+template <typename Tdata>
 void Ewald_Vq<Tdata>::init_ions(const UnitCell& ucell, const std::array<Tcell, Ndim>& period_Vs_NAO)
 {
     ModuleBase::TITLE("Ewald_Vq", "init_ions");
