@@ -166,10 +166,9 @@ void ModuleIO::save_mat(const int istep,
 
             if (drank == 0)
             {
-                for (int j = (tri ? i : 0); j < dim; ++j)
-                {
-                    fwrite(&line[tri ? j - i : j], sizeof(T), 1, out_matrix);
-                }
+                // Write the whole row in one fwrite instead of one per element.
+                const int line_len = tri ? dim - i : dim;
+                fwrite(line, sizeof(T), line_len, out_matrix);
             }
             delete[] line;
 
@@ -193,10 +192,10 @@ void ModuleIO::save_mat(const int istep,
 
         for (int i = 0; i < dim; i++)
         {
-            for (int j = (tri ? i : 0); j < dim; j++)
-            {
-                fwrite(&mat[i * dim + j], sizeof(T), 1, out_matrix);
-            }
+            // Write the whole row in one fwrite instead of one per element.
+            const int col_start = tri ? i : 0;
+            const int line_len = dim - col_start;
+            fwrite(mat + static_cast<size_t>(i) * dim + col_start, sizeof(T), line_len, out_matrix);
         }
         fclose(out_matrix);
 #endif
