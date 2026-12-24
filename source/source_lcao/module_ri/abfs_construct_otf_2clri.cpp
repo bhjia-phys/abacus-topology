@@ -1447,6 +1447,137 @@ DenseMat solve_single_center_d0(const SpeciesData& sp,
     return C0;
 }
 
+void solve_two_center_abs_m(const SpeciesData& spA,
+                            const SpeciesData& spB,
+                            const DenseMat& V_AB,
+                            const DenseMat& A_A,
+                            const DenseMat& A_B,
+                            const Config& cfg,
+                            const int nA,
+                            const int n_pairs,
+                            const int abs_m,
+                            DenseMat& C_pool)
+{
+    std::vector<int> idxA_pos, idxB_pos;
+    if (abs_m <= spA.L_max)
+    {
+        idxA_pos = spA.idx_m[abs_m + spA.L_max];
+    }
+    if (abs_m <= spB.L_max)
+    {
+        idxB_pos = spB.idx_m[abs_m + spB.L_max];
+    }
+    const int na = static_cast<int>(idxA_pos.size());
+    const int nb = static_cast<int>(idxB_pos.size());
+    const int ntot = na + nb;
+    if (ntot == 0)
+    {
+        return;
+    }
+    DenseMat Vb(ntot, ntot, 0.0);
+    const double diag_scale = 1.0 + cfg.eta;
+    for (int i = 0; i < na; ++i)
+    {
+        for (int j = 0; j < na; ++j)
+        {
+            Vb(i, j) = diag_scale * spA.V_self(idxA_pos[i], idxA_pos[j]);
+        }
+        for (int j = 0; j < nb; ++j)
+        {
+            const double v = V_AB(idxA_pos[i], idxB_pos[j]);
+            Vb(i, na + j) = v;
+            Vb(na + j, i) = v;
+        }
+    }
+    for (int i = 0; i < nb; ++i)
+    {
+        for (int j = 0; j < nb; ++j)
+        {
+            Vb(na + i, na + j) = diag_scale * spB.V_self(idxB_pos[i], idxB_pos[j]);
+        }
+    }
+
+    if (abs_m == 0)
+    {
+        DenseMat Ab(ntot, n_pairs, 0.0);
+        for (int i = 0; i < na; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                Ab(i, c) = A_A(idxA_pos[i], c);
+            }
+        }
+        for (int i = 0; i < nb; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                Ab(na + i, c) = A_B(idxB_pos[i], c);
+            }
+        }
+        DenseMat Cb = solve_spd(std::move(Vb), Ab);
+        for (int i = 0; i < na; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                C_pool(idxA_pos[i], c) = Cb(i, c);
+            }
+        }
+        for (int i = 0; i < nb; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                C_pool(nA + idxB_pos[i], c) = Cb(na + i, c);
+            }
+        }
+    }
+    else
+    {
+        std::vector<int> idxA_neg, idxB_neg;
+        if (abs_m <= spA.L_max)
+        {
+            idxA_neg = spA.idx_m[-abs_m + spA.L_max];
+        }
+        if (abs_m <= spB.L_max)
+        {
+            idxB_neg = spB.idx_m[-abs_m + spB.L_max];
+        }
+        DenseMat Ab(ntot, 2 * n_pairs, 0.0);
+        for (int i = 0; i < na; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                Ab(i, c) = A_A(idxA_pos[i], c);
+                Ab(i, n_pairs + c) = A_A(idxA_neg[i], c);
+            }
+        }
+        for (int i = 0; i < nb; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                Ab(na + i, c) = A_B(idxB_pos[i], c);
+                Ab(na + i, n_pairs + c) = A_B(idxB_neg[i], c);
+            }
+        }
+        DenseMat Cb = solve_spd(std::move(Vb), Ab);
+        for (int i = 0; i < na; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                C_pool(idxA_pos[i], c) = Cb(i, c);
+                C_pool(idxA_neg[i], c) = Cb(i, n_pairs + c);
+            }
+        }
+        for (int i = 0; i < nb; ++i)
+        {
+            for (int c = 0; c < n_pairs; ++c)
+            {
+                C_pool(nA + idxB_pos[i], c) = Cb(na + i, c);
+                C_pool(nA + idxB_neg[i], c) = Cb(na + i, n_pairs + c);
+            }
+        }
+    }
+}
+
 DenseMat solve_two_center_shell(const SpeciesData& spA,
                                 const SpeciesData& spB,
                                 double d,
@@ -1744,124 +1875,7 @@ DenseMat solve_two_center_shell(const SpeciesData& spA,
     {
         try
         {
-            std::vector<int> idxA_pos, idxB_pos;
-            if (abs_m <= spA.L_max)
-            {
-                idxA_pos = spA.idx_m[abs_m + spA.L_max];
-            }
-            if (abs_m <= spB.L_max)
-            {
-                idxB_pos = spB.idx_m[abs_m + spB.L_max];
-            }
-            const int na = static_cast<int>(idxA_pos.size());
-            const int nb = static_cast<int>(idxB_pos.size());
-            const int ntot = na + nb;
-            if (ntot == 0)
-            {
-                continue;
-            }
-            DenseMat Vb(ntot, ntot, 0.0);
-            const double diag_scale = 1.0 + cfg.eta;
-            for (int i = 0; i < na; ++i)
-            {
-                for (int j = 0; j < na; ++j)
-                {
-                    Vb(i, j) = diag_scale * spA.V_self(idxA_pos[i], idxA_pos[j]);
-                }
-                for (int j = 0; j < nb; ++j)
-                {
-                    const double v = V_AB(idxA_pos[i], idxB_pos[j]);
-                    Vb(i, na + j) = v;
-                    Vb(na + j, i) = v;
-                }
-            }
-            for (int i = 0; i < nb; ++i)
-            {
-                for (int j = 0; j < nb; ++j)
-                {
-                    Vb(na + i, na + j) = diag_scale * spB.V_self(idxB_pos[i], idxB_pos[j]);
-                }
-            }
-
-            if (abs_m == 0)
-            {
-                DenseMat Ab(ntot, n_pairs, 0.0);
-                for (int i = 0; i < na; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        Ab(i, c) = A_A(idxA_pos[i], c);
-                    }
-                }
-                for (int i = 0; i < nb; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        Ab(na + i, c) = A_B(idxB_pos[i], c);
-                    }
-                }
-                DenseMat Cb = solve_spd(std::move(Vb), Ab);
-                for (int i = 0; i < na; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        C_pool(idxA_pos[i], c) = Cb(i, c);
-                    }
-                }
-                for (int i = 0; i < nb; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        C_pool(nA + idxB_pos[i], c) = Cb(na + i, c);
-                    }
-                }
-            }
-            else
-            {
-                std::vector<int> idxA_neg, idxB_neg;
-                if (abs_m <= spA.L_max)
-                {
-                    idxA_neg = spA.idx_m[-abs_m + spA.L_max];
-                }
-                if (abs_m <= spB.L_max)
-                {
-                    idxB_neg = spB.idx_m[-abs_m + spB.L_max];
-                }
-                DenseMat Ab(ntot, 2 * n_pairs, 0.0);
-                for (int i = 0; i < na; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        Ab(i, c) = A_A(idxA_pos[i], c);
-                        Ab(i, n_pairs + c) = A_A(idxA_neg[i], c);
-                    }
-                }
-                for (int i = 0; i < nb; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        Ab(na + i, c) = A_B(idxB_pos[i], c);
-                        Ab(na + i, n_pairs + c) = A_B(idxB_neg[i], c);
-                    }
-                }
-                DenseMat Cb = solve_spd(std::move(Vb), Ab);
-                for (int i = 0; i < na; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        C_pool(idxA_pos[i], c) = Cb(i, c);
-                        C_pool(idxA_neg[i], c) = Cb(i, n_pairs + c);
-                    }
-                }
-                for (int i = 0; i < nb; ++i)
-                {
-                    for (int c = 0; c < n_pairs; ++c)
-                    {
-                        C_pool(nA + idxB_pos[i], c) = Cb(na + i, c);
-                        C_pool(nA + idxB_neg[i], c) = Cb(na + i, n_pairs + c);
-                    }
-                }
-            }
+            solve_two_center_abs_m(spA, spB, V_AB, A_A, A_B, cfg, nA, n_pairs, abs_m, C_pool);
         }
         catch (...)
         {

@@ -47,7 +47,9 @@ void Matrix_Orbs21::init(
     const double rmax
         = std::min({Exx_Abfs::Construct_Orbs::get_Rmax(orb_A1), Exx_Abfs::Construct_Orbs::get_Rmax(orb_A2)})
         + Exx_Abfs::Construct_Orbs::get_Rmax(orb_B);
-   int Rmesh = static_cast<int>(rmax / dr) + 4;                            // extend Rcut, keep dR
+    // Match Center2_Orb::get_rmesh (+5, rounded up to odd) so psb->jlx[l]
+    // is never 2 elements shorter than Orb11/Orb21::init_radial_table's rmesh.
+    int Rmesh = static_cast<int>(rmax / dr) + 5;
     Rmesh += 1 - Rmesh % 2;
     assert(orb_A1.size() == orb_A2.size());
 
