@@ -401,6 +401,20 @@ TEST_F(InputTest, Item_test)
         EXPECT_EXIT(it->second.check_value(it->second, param), ::testing::ExitedWithCode(1), "");
         output = testing::internal::GetCapturedStdout();
         EXPECT_THAT(output, testing::HasSubstr("NOTICE"));
+
+        param.input.nspin = 4;
+        param.input.nb2d = 3;
+        it->second.reset_value(it->second, param);
+        EXPECT_EQ(param.input.nb2d, 4);
+
+        param.input.nb2d = 4;
+        it->second.reset_value(it->second, param);
+        EXPECT_EQ(param.input.nb2d, 4);
+
+        param.input.nspin = 1;
+        param.input.nb2d = 3;
+        it->second.reset_value(it->second, param);
+        EXPECT_EQ(param.input.nb2d, 3);
     }
     { // scf_thr
         auto it = find_label("scf_thr", readinput.input_lists);

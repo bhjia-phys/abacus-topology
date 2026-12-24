@@ -1143,10 +1143,16 @@ Use case: When experimental or high-level theoretical results suggest that the S
         item.annotation = "matrix 2d division";
         item.category = "System variables";
         item.type = "Integer";
-        item.description = "In LCAO calculations, the Hamiltonian and overlap matrices are distributed across 2D processor grid. This parameter controls the 2D block size for distribution.";
+        item.description = "In LCAO calculations, the Hamiltonian and overlap matrices are distributed across 2D processor grid. This parameter controls the 2D block size for distribution. With nspin 4 the block size must be even, and an odd value is increased by one.";
         item.default_value = "0";
         item.unit = "";
         read_sync_int(input.nb2d);
+        item.reset_value = [](const Input_Item&, Parameter& para) {
+            if (para.input.nspin == 4 && para.input.nb2d % 2 == 1)
+            {
+                ++para.input.nb2d;
+            }
+        };
         item.check_value = [](const Input_Item& item, const Parameter& para) {
             if (para.input.nb2d < 0)
             {
