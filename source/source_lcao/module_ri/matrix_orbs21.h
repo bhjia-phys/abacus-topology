@@ -28,8 +28,8 @@ class Matrix_Orbs21
         const LCAO_Orbitals& orb,
         const double kmesh_times);       // extend Kcut, keep dK
 
-    void init_radial_table();
-    void init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs); // unit: ucell.lat0
+    void init_radial_table(const bool cal_deri = true);
+    void init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs, const bool cal_deri = true); // unit: ucell.lat0
 
     enum class Matrix_Order
     {

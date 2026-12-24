@@ -24,8 +24,8 @@ class Center2_Orb::Orb11
           const ModuleBase::Sph_Bessel_Recursive::D2* psb,
           const ORB_gaunt_table& MGT_in);
 
-    void init_radial_table();
-    void init_radial_table(const std::set<size_t>& radials); // unit: Bohr/MOT.dr
+    void init_radial_table(const bool cal_deri = true);
+    void init_radial_table(const std::set<size_t>& radials, const bool cal_deri = true); // unit: Bohr/MOT.dr
 
     double cal_overlap(const ModuleBase::Vector3<double>& RA,
                        const ModuleBase::Vector3<double>& RB, // unit: Bohr

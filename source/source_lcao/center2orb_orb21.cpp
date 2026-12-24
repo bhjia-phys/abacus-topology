@@ -15,23 +15,27 @@ Center2_Orb::Orb21::Orb21(const Numerical_Orbital_Lm& nA1_in,
                           const Numerical_Orbital_Lm& nA2_in,
                           const Numerical_Orbital_Lm& nB_in,
                           const ModuleBase::Sph_Bessel_Recursive::D2* psb,
-                          const ORB_gaunt_table& MGT_in)
-    : nA1(nA1_in), nA2(nA2_in), nB(nB_in), psb_(psb), MGT(MGT_in)
+                          const ORB_gaunt_table& MGT_in,
+                          SharedOrbMap shared_nA_in)
+    : nA1(nA1_in), nA2(nA2_in), nB(nB_in), psb_(psb), MGT(MGT_in), shared_nA_(std::move(shared_nA_in))
 {
 }
 
-void Center2_Orb::Orb21::init_radial_table()
+std::map<int, Numerical_Orbital_Lm> Center2_Orb::Orb21::build_nA_map(
+    const Numerical_Orbital_Lm& nA1_in,
+    const Numerical_Orbital_Lm& nA2_in)
 {
-    const Numerical_Orbital_Lm& nA_short = (this->nA1.getNr() <= this->nA2.getNr()) ? this->nA1 : this->nA2;
+    const Numerical_Orbital_Lm& nA_short = (nA1_in.getNr() <= nA2_in.getNr()) ? nA1_in : nA2_in;
 
     std::vector<double> nA_tmp(nA_short.getNr());
     for (size_t ir = 0; ir != nA_tmp.size(); ++ir)
     {
-        nA_tmp[ir] = this->nA1.getPsi(ir) * this->nA2.getPsi(ir);
+        nA_tmp[ir] = nA1_in.getPsi(ir) * nA2_in.getPsi(ir);
     }
 
-    const int LA1 = this->nA1.getL();
-    const int LA2 = this->nA2.getL();
+    std::map<int, Numerical_Orbital_Lm> result;
+    const int LA1 = nA1_in.getL();
+    const int LA2 = nA2_in.getL();
     for (int LA = std::abs(LA1 - LA2); LA <= LA1 + LA2; ++LA)
     {
         if ((LA - std::abs(LA1 - LA2)) % 2 == 1) // if LA+LB-LAB == odd, then Gaunt_Coefficients = 0
@@ -39,66 +43,65 @@ void Center2_Orb::Orb21::init_radial_table()
             continue;
         }
 
-        this->nA[LA].set_orbital_info(nA_short.getLabel(),
-                                      nA_short.getType(),
-                                      LA,
-                                      1, // N?
-                                      nA_short.getNr(),
-                                      nA_short.getRab(),
-                                      nA_short.getRadial(),
-                                      Numerical_Orbital_Lm::Psi_Type::Psi,
-                                      nA_tmp.data(),
-                                      nA_short.getNk(),
-                                      nA_short.getDk(),
-                                      nA_short.getDruniform(),
-                                      false,
-                                      true,
-                                      PARAM.inp.cal_force); // mohan add 2021-05-07
+        // Center2_Orb::Orb11 only reads k-space tables (psif/psik/psik2) and
+        // rcut/L of nA, never psi_uniform/dpsi_uniform/ddpsi_uniform/zty.
+        result[LA].set_orbital_info(nA_short.getLabel(),
+                                    nA_short.getType(),
+                                    LA,
+                                    1, // N?
+                                    nA_short.getNr(),
+                                    nA_short.getRab(),
+                                    nA_short.getRadial(),
+                                    Numerical_Orbital_Lm::Psi_Type::Psi,
+                                    nA_tmp.data(),
+                                    nA_short.getNk(),
+                                    nA_short.getDk(),
+                                    nA_short.getDruniform(),
+                                    false,
+                                    true,
+                                    false,
+                                    false);
+    }
+    return result;
+}
 
-        this->orb11s.insert(std::make_pair(LA, Center2_Orb::Orb11(this->nA[LA], nB, psb_, this->MGT)));
+void Center2_Orb::Orb21::init_radial_table(const bool cal_deri)
+{
+    const std::map<int, Numerical_Orbital_Lm>* nA_map = this->shared_nA_.get();
+    if (nA_map == nullptr)
+    {
+        if (this->nA.empty())
+        {
+            this->nA = build_nA_map(this->nA1, this->nA2);
+        }
+        nA_map = &this->nA;
+    }
 
-        this->orb11s.at(LA).init_radial_table();
+    for (const auto& kv : *nA_map)
+    {
+        const int LA = kv.first;
+        this->orb11s.insert(std::make_pair(LA, Center2_Orb::Orb11(kv.second, nB, psb_, this->MGT)));
+        this->orb11s.at(LA).init_radial_table(cal_deri);
     }
 }
 
-void Center2_Orb::Orb21::init_radial_table(const std::set<size_t>& radials)
+void Center2_Orb::Orb21::init_radial_table(const std::set<size_t>& radials, const bool cal_deri)
 {
-    const Numerical_Orbital_Lm& nA_short = (this->nA1.getNr() <= this->nA2.getNr()) ? this->nA1 : this->nA2;
-
-    std::vector<double> nA_tmp(nA_short.getNr());
-    for (size_t ir = 0; ir != nA_tmp.size(); ++ir)
+    const std::map<int, Numerical_Orbital_Lm>* nA_map = this->shared_nA_.get();
+    if (nA_map == nullptr)
     {
-        nA_tmp[ir] = this->nA1.getPsi(ir) * this->nA2.getPsi(ir);
+        if (this->nA.empty())
+        {
+            this->nA = build_nA_map(this->nA1, this->nA2);
+        }
+        nA_map = &this->nA;
     }
 
-    const int LA1 = this->nA1.getL();
-    const int LA2 = this->nA2.getL();
-    for (int LA = std::abs(LA1 - LA2); LA <= LA1 + LA2; ++LA)
+    for (const auto& kv : *nA_map)
     {
-        if ((LA - std::abs(LA1 - LA2)) % 2 == 1) // if LA+LB-LAB == odd, then Gaunt_Coefficients = 0
-        {
-            continue;
-        }
-
-        this->nA[LA].set_orbital_info(nA_short.getLabel(),
-                                      nA_short.getType(),
-                                      LA,
-                                      1, // N?
-                                      nA_short.getNr(),
-                                      nA_short.getRab(),
-                                      nA_short.getRadial(),
-                                      Numerical_Orbital_Lm::Psi_Type::Psi,
-                                      nA_tmp.data(),
-                                      nA_short.getNk(),
-                                      nA_short.getDk(),
-                                      nA_short.getDruniform(),
-                                      false,
-                                      true,
-                                      PARAM.inp.cal_force); // mohan add 2021-05-07
-
-        this->orb11s.insert(std::make_pair(LA, Center2_Orb::Orb11(this->nA[LA], nB, psb_, this->MGT)));
-
-        this->orb11s.at(LA).init_radial_table(radials);
+        const int LA = kv.first;
+        this->orb11s.insert(std::make_pair(LA, Center2_Orb::Orb11(kv.second, nB, psb_, this->MGT)));
+        this->orb11s.at(LA).init_radial_table(radials, cal_deri);
     }
 }
 

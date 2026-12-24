@@ -9,6 +9,10 @@
 #include "source_base/timer.h"
 #include "source_base/tool_title.h"
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 void Matrix_Orbs11::init(
     const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& orb_A,
     const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& orb_B,
@@ -90,27 +94,36 @@ void Matrix_Orbs11::init_radial(const LCAO_Orbitals& orb_A, const LCAO_Orbitals&
 }
 */
 
-void Matrix_Orbs11::init_radial_table()
+void Matrix_Orbs11::init_radial_table(const bool cal_deri)
 {
     ModuleBase::TITLE("Matrix_Orbs11", "init_radial_table");
     ModuleBase::timer::start("Matrix_Orbs11", "init_radial_table");
+    std::vector<Center2_Orb::Orb11*> orbs;
     for (auto& coA: center2_orb11_s) {
         for (auto& coB: coA.second) {
             for (auto& coC: coB.second) {
                 for (auto& coD: coC.second) {
                     for (auto& coE: coD.second) {
                         for (auto& coF: coE.second) {
-                            coF.second.init_radial_table();
+                            orbs.push_back(&coF.second);
                         }
                     }
                 }
             }
         }
     }
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+    for (size_t idx = 0; idx < orbs.size(); ++idx)
+    {
+        orbs[idx]->init_radial_table(cal_deri);
+    }
     ModuleBase::timer::end("Matrix_Orbs11", "init_radial_table");
 }
 
-void Matrix_Orbs11::init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs)
+void Matrix_Orbs11::init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs,
+                                      const bool cal_deri)
 {
     ModuleBase::TITLE("Matrix_Orbs11", "init_radial_table_Rs");
     ModuleBase::timer::start("Matrix_Orbs11", "init_radial_table");
@@ -131,17 +144,25 @@ void Matrix_Orbs11::init_radial_table(const std::map<size_t, std::map<size_t, st
                         radials.insert(iq + i);
                     }
                 }
+                std::vector<Center2_Orb::Orb11*> orbs;
                 for (auto& coC: *center2_orb11_sAB) {
                     for (auto& coD: coC.second) {
                         for (auto& coE: coD.second) {
                             for (auto& coF: coE.second) {
-                                coF.second.init_radial_table(radials);
+                                orbs.push_back(&coF.second);
                             }
                         }
                     }
                 }
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+                for (size_t idx = 0; idx < orbs.size(); ++idx)
+                {
+                    orbs[idx]->init_radial_table(radials, cal_deri);
+                }
             }
         }
-}
+    }
     ModuleBase::timer::end("Matrix_Orbs11", "init_radial_table");
 }

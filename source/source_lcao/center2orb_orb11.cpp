@@ -21,12 +21,13 @@ Center2_Orb::Orb11::Orb11(const Numerical_Orbital_Lm& nA_in,
 {
 }
 
-void Center2_Orb::Orb11::init_radial_table()
+void Center2_Orb::Orb11::init_radial_table(const bool cal_deri)
 {
     const int rmesh = Center2_Orb::get_rmesh(this->nA.getRcut(), this->nB.getRcut(), dr_);
 
     const int LA = this->nA.getL();
     const int LB = this->nB.getL();
+    std::vector<double> empty_drs;
     for (int LAB = std::abs(LA - LB); LAB <= LA + LB; ++LAB)
     {
         if ((LAB - std::abs(LA - LB)) % 2 == 1) // if LA+LB-LAB == odd, then Gaunt_Coefficients = 0
@@ -35,7 +36,10 @@ void Center2_Orb::Orb11::init_radial_table()
         }
 
         this->Table_r[LAB].resize(rmesh, 0);
-        this->Table_dr[LAB].resize(rmesh, 0);
+        if (cal_deri)
+        {
+            this->Table_dr[LAB].resize(rmesh, 0);
+        }
 
         Center2_Orb::cal_ST_Phi12_R(1,
                                     LAB,
@@ -43,13 +47,14 @@ void Center2_Orb::Orb11::init_radial_table()
                                     this->nB,
                                     rmesh,
                                     this->Table_r[LAB],
-                                    this->Table_dr[LAB],
-                                    psb_);
+                                    cal_deri ? this->Table_dr[LAB] : empty_drs,
+                                    psb_,
+                                    cal_deri);
     }
     return;
 }
 
-void Center2_Orb::Orb11::init_radial_table(const std::set<size_t>& radials)
+void Center2_Orb::Orb11::init_radial_table(const std::set<size_t>& radials, const bool cal_deri)
 {
     const int LA = this->nA.getL();
     const int LB = this->nB.getL();
@@ -65,6 +70,7 @@ void Center2_Orb::Orb11::init_radial_table(const std::set<size_t>& radials)
         }
     }
 
+    std::vector<double> empty_drs;
     for (int LAB = std::abs(LA - LB); LAB <= LA + LB; ++LAB)
     {
         if ((LAB - std::abs(LA - LB)) % 2 == 1) // if LA+LB-LAB == odd, then Gaunt_Coefficients = 0
@@ -73,7 +79,10 @@ void Center2_Orb::Orb11::init_radial_table(const std::set<size_t>& radials)
         }
 
         this->Table_r[LAB].resize(rmesh, 0);
-        this->Table_dr[LAB].resize(rmesh, 0);
+        if (cal_deri)
+        {
+            this->Table_dr[LAB].resize(rmesh, 0);
+        }
 
         Center2_Orb::cal_ST_Phi12_R(1,
                                     LAB,
@@ -81,8 +90,9 @@ void Center2_Orb::Orb11::init_radial_table(const std::set<size_t>& radials)
                                     this->nB,
                                     radials_used,
                                     this->Table_r[LAB],
-                                    this->Table_dr[LAB],
-                                    psb_);
+                                    cal_deri ? this->Table_dr[LAB] : empty_drs,
+                                    psb_,
+                                    cal_deri);
     }
 }
 

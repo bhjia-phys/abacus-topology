@@ -14,6 +14,7 @@
 #include "../../source_base/tool_title.h"
 #include "../../source_base/timer.h"
 #include "source_hamilt/module_xc/exx_info.h" // use GlobalC::exx_info
+#include "source_io/module_parameter/parameter.h"
 #include <RI/global/Global_Func-1.h>
 #include <omp.h>
 
@@ -75,9 +76,10 @@ void LRI_CV<Tdata>::set_orbitals(
 			this->abfs_ccp, this->lcaos, this->lcaos,
 			ucell, orb, kmesh_times);
 
-    this->m_abfs_abfs.init_radial_table();
+    const bool cal_deri = PARAM.inp.cal_force || PARAM.inp.cal_stress;
+    this->m_abfs_abfs.init_radial_table(cal_deri);
 	    if (init_C) {
-	        this->m_abfslcaos_lcaos.init_radial_table();
+	        this->m_abfslcaos_lcaos.init_radial_table(cal_deri);
 	    }
 
 	ModuleBase::timer::tick("LRI_CV", "set_orbitals");

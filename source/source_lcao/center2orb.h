@@ -39,7 +39,8 @@ class Center2_Orb
                                const int& rmesh,
                                std::vector<double> &rs,
                                std::vector<double> &drs,
-                               const ModuleBase::Sph_Bessel_Recursive::D2* psb);
+                               const ModuleBase::Sph_Bessel_Recursive::D2* psb,
+                               const bool cal_deri = true);
 
     // Peize Lin add 2017-10-13
     static void cal_ST_Phi12_R(const int& job,
@@ -49,7 +50,8 @@ class Center2_Orb
                                const std::set<size_t>& radials, // only calculate ir in radials
                                std::vector<double> &rs,
                                std::vector<double> &drs,
-                               const ModuleBase::Sph_Bessel_Recursive::D2* psb);
+                               const ModuleBase::Sph_Bessel_Recursive::D2* psb,
+                               const bool cal_deri = true);
 };
 
 #endif // CENTER2_ORB_H

@@ -9,6 +9,11 @@
 #include "source_base/timer.h"
 #include "source_base/tool_title.h"
 
+#include <memory>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 void Matrix_Orbs21::init(
     const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& orb_A1,
     const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& orb_A2,
@@ -44,6 +49,40 @@ void Matrix_Orbs21::init(
         + Exx_Abfs::Construct_Orbs::get_Rmax(orb_B);
    int Rmesh = static_cast<int>(rmax / dr) + 4;                            // extend Rcut, keep dR
     Rmesh += 1 - Rmesh % 2;
+    assert(orb_A1.size() == orb_A2.size());
+
+    // Check if orb_B has any orbitals before precomputing deduplicated nA product maps.
+    bool has_orb_B = false;
+    for (size_t TB = 0; TB != orb_B.size() && !has_orb_B; ++TB) {
+        for (size_t LB = 0; LB != orb_B[TB].size() && !has_orb_B; ++LB) {
+            if (!orb_B[TB][LB].empty()) {
+                has_orb_B = true;
+            }
+        }
+    }
+
+    // Precompute deduplicated Orb21::nA[LA] once per unique (TA, LA1, NA1, LA2, NA2)
+    // BEFORE calling init_Table_Spherical_Bessel so any sb_pool growth in
+    // cal_kradial_sbpool cannot reallocate sb_pool and invalidate psb_.
+    using SharedOrbMap = Center2_Orb::Orb21::SharedOrbMap;
+    std::map<size_t, std::map<int, std::map<size_t, std::map<int, std::map<size_t, SharedOrbMap>>>>> shared_nA_s;
+    if (has_orb_B)
+    {
+        for (size_t TA = 0; TA != orb_A1.size(); ++TA) {
+            for (int LA1 = 0; LA1 != static_cast<int>(orb_A1[TA].size()); ++LA1) {
+                for (size_t NA1 = 0; NA1 != orb_A1[TA][LA1].size(); ++NA1) {
+                    for (int LA2 = 0; LA2 != static_cast<int>(orb_A2[TA].size()); ++LA2) {
+                        for (size_t NA2 = 0; NA2 != orb_A2[TA][LA2].size(); ++NA2) {
+                            shared_nA_s[TA][LA1][NA1][LA2][NA2]
+                                = std::make_shared<const std::map<int, Numerical_Orbital_Lm>>(
+                                    Center2_Orb::Orb21::build_nA_map(orb_A1[TA][LA1][NA1], orb_A2[TA][LA2][NA2]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Center2_Orb::init_Table_Spherical_Bessel(Lmax_used,
                                              dr,
                                              dk,
@@ -51,14 +90,14 @@ void Matrix_Orbs21::init(
                                              Rmesh,
                                              psb_);
 
-    assert(orb_A1.size() == orb_A2.size());
     for (size_t TA = 0; TA != orb_A1.size(); ++TA) {
         for (size_t TB = 0; TB != orb_B.size(); ++TB) {
-            for (int LA1 = 0; LA1 != orb_A1[TA].size(); ++LA1) {
+            for (int LA1 = 0; LA1 != static_cast<int>(orb_A1[TA].size()); ++LA1) {
                 for (size_t NA1 = 0; NA1 != orb_A1[TA][LA1].size(); ++NA1) {
-                    for (int LA2 = 0; LA2 != orb_A2[TA].size(); ++LA2) {
+                    for (int LA2 = 0; LA2 != static_cast<int>(orb_A2[TA].size()); ++LA2) {
                         for (size_t NA2 = 0; NA2 != orb_A2[TA][LA2].size(); ++NA2) {
-                            for (int LB = 0; LB != orb_B[TB].size(); ++LB) {
+                            const SharedOrbMap& shared_nA = shared_nA_s[TA][LA1][NA1][LA2][NA2];
+                            for (int LB = 0; LB != static_cast<int>(orb_B[TB].size()); ++LB) {
                                 for (size_t NB = 0; NB != orb_B[TB][LB].size(); ++NB) {
                                     center2_orb21_s[TA][TB][LA1][NA1][LA2][NA2][LB].insert(
                                         std::make_pair(
@@ -68,7 +107,8 @@ void Matrix_Orbs21::init(
                                                 orb_A2[TA][LA2][NA2],
                                                 orb_B[TB][LB][NB],
                                                 psb_,
-                                                *this->MGT)));
+                                                *this->MGT,
+                                                shared_nA)));
     }}}}}}}}
     ModuleBase::timer::end("Matrix_Orbs21", "init");
 }
@@ -116,10 +156,11 @@ void Matrix_Orbs21::init_radial(const std::vector<std::vector<std::vector<Numeri
 }
 */
 
-void Matrix_Orbs21::init_radial_table()
+void Matrix_Orbs21::init_radial_table(const bool cal_deri)
 {
     ModuleBase::TITLE("Matrix_Orbs21", "init_radial_table");
     ModuleBase::timer::start("Matrix_Orbs21", "init_radial_table");
+    std::vector<Center2_Orb::Orb21*> orbs;
     for (auto& coA: center2_orb21_s)
     {
         for (auto& coB: coA.second)
@@ -136,7 +177,7 @@ void Matrix_Orbs21::init_radial_table()
                             {
                                 for (auto& coH: coG.second)
                                 {
-                                    coH.second.init_radial_table();
+                                    orbs.push_back(&coH.second);
                                 }
                             }
                         }
@@ -145,10 +186,18 @@ void Matrix_Orbs21::init_radial_table()
             }
         }
     }
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+    for (size_t idx = 0; idx < orbs.size(); ++idx)
+    {
+        orbs[idx]->init_radial_table(cal_deri);
+    }
     ModuleBase::timer::end("Matrix_Orbs21", "init_radial_table");
 }
 
-void Matrix_Orbs21::init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs)
+void Matrix_Orbs21::init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs,
+                                      const bool cal_deri)
 {
     ModuleBase::TITLE("Matrix_Orbs21", "init_radial_table_Rs");
     ModuleBase::timer::start("Matrix_Orbs21", "init_radial_table");
@@ -173,6 +222,7 @@ void Matrix_Orbs21::init_radial_table(const std::map<size_t, std::map<size_t, st
                         radials.insert(iq + i);
                     }
                 }
+                std::vector<Center2_Orb::Orb21*> orbs;
                 for (auto& coC: *center2_orb21_sAB)
                 {
                     for (auto& coD: coC.second)
@@ -185,12 +235,19 @@ void Matrix_Orbs21::init_radial_table(const std::map<size_t, std::map<size_t, st
                                 {
                                     for (auto& coH: coG.second)
                                     {
-                                        coH.second.init_radial_table(radials);
+                                        orbs.push_back(&coH.second);
                                     }
                                 }
                             }
                         }
                     }
+                }
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+                for (size_t idx = 0; idx < orbs.size(); ++idx)
+                {
+                    orbs[idx]->init_radial_table(radials, cal_deri);
                 }
             }
         }

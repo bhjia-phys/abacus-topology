@@ -3,9 +3,15 @@
 #include "source_base/constants.h"
 #include "source_base/math_integral.h"
 #include "source_base/mathzone_add1.h"
+#include "source_base/module_external/blas_connector.h"
 #include "source_base/timer.h"
 #include "source_base/tool_quit.h"
 #include "source_base/tool_title.h"
+
+#include <cmath>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 int Center2_Orb::get_rmesh(const double& R1, const double& R2, const double dr)
 {
@@ -72,18 +78,23 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
                                  const int& rmesh,
                                  std::vector<double> &rs,
                                  std::vector<double> &drs,
-                                 const ModuleBase::Sph_Bessel_Recursive::D2* psb)
+                                 const ModuleBase::Sph_Bessel_Recursive::D2* psb,
+                                 const bool cal_deri)
 {
     ModuleBase::timer::start("Center2_Orb", "cal_ST_Phi12_R");
 
-    assert(rmesh <= rs.size());
-    assert(rmesh <= drs.size());
+    assert(rmesh <= static_cast<int>(rs.size()));
+    if (cal_deri)
+    {
+        assert(rmesh <= static_cast<int>(drs.size()));
+    }
 
     const int kmesh = n1.getNk();
+    assert(kmesh & 1);
     const double* kpoint = n1.getKpoint();
     const double dk = n1.getDk();
 
-    std::vector<double> k1_dot_k2(kmesh);
+    std::vector<double> k1_dot_k2(kmesh, 0.0);
     // Peize Lin change 2017-12-12
     switch (job)
     {
@@ -119,69 +130,70 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
         break;
     }
 
-    std::vector<double> k1_dot_k2_dot_kpoint(kmesh);
-    for (int ik = 0; ik < kmesh; ik++)
+    // Pre-fold Simpson 1/3 integration weights (1, 4, 2, ..., 4, 1) * dk / 3
+    // into k1_dot_k2 so each radial point evaluates via BLAS ddot_ with zero allocations.
+    const double w_end = dk / 3.0;
+    const double w_odd = (4.0 * dk) / 3.0;
+    const double w_even = (2.0 * dk) / 3.0;
+    std::vector<double> w_k1_dot_k2(kmesh);
+    w_k1_dot_k2[0] = k1_dot_k2[0] * w_end;
+    w_k1_dot_k2[kmesh - 1] = k1_dot_k2[kmesh - 1] * w_end;
+    for (int ik = 1; ik < kmesh - 1; ++ik)
     {
-        k1_dot_k2_dot_kpoint[ik] = k1_dot_k2[ik] * kpoint[ik];
+        w_k1_dot_k2[ik] = k1_dot_k2[ik] * ((ik & 1) ? w_odd : w_even);
     }
 
-    // Drs
-    // djl = (l*j(l-1) - (l+1)j(l+1))/(2l+1)
-
-    // previous version
-
-    // double* integrated_func = new double[kmesh];
-
-    assert(psb->get_jlx().size()>=l+2);
-    const int lml = (l>0) ? (l-1) : 0;
-    const std::vector<std::vector<double>>& jlm1 = psb->get_jlx().at(lml);
-    const std::vector<std::vector<double>>& jl = psb->get_jlx().at(l);
-    const std::vector<std::vector<double>>& jlp1 = psb->get_jlx().at(l+1);
-    assert(jlm1.size()>=rmesh);
-    assert(jl.size()>=rmesh);
-    assert(jlp1.size()>=rmesh);
-
-    auto accumulate_radial = [&](const int ir) {
-        std::vector<double> integrated_func(kmesh);
-        const std::vector<double>& jl_r = jl[ir];
-        assert(jl_r.size()>=kmesh);
+    std::vector<double> w_k1_dot_k2_k;
+    if (cal_deri)
+    {
+        w_k1_dot_k2_k.resize(kmesh);
         for (int ik = 0; ik < kmesh; ++ik)
         {
-            integrated_func[ik] = jl_r[ik] * k1_dot_k2[ik];
+            w_k1_dot_k2_k[ik] = w_k1_dot_k2[ik] * kpoint[ik];
         }
-        // Call simpson integration
-        double temp = 0.0;
+    }
 
-        ModuleBase::Integral::Simpson_Integral(kmesh, integrated_func.data(), dk, temp);
-        rs[ir] = temp * ModuleBase::FOUR_PI;
+    // Drs: djl = (l*j(l-1) - (l+1)j(l+1))/(2l+1)
+    assert(psb->get_jlx().size() >= static_cast<size_t>(cal_deri ? l + 2 : l + 1));
+    const std::vector<std::vector<double>>& jl = psb->get_jlx().at(l);
+    assert(static_cast<int>(jl.size()) >= rmesh);
+    const std::vector<std::vector<double>>* jlm1 = nullptr;
+    const std::vector<std::vector<double>>* jlp1 = nullptr;
+    if (cal_deri)
+    {
+        const int lml = (l > 0) ? (l - 1) : 0;
+        jlm1 = &psb->get_jlx().at(lml);
+        jlp1 = &psb->get_jlx().at(l + 1);
+        assert(static_cast<int>(jlm1->size()) >= rmesh);
+        assert(static_cast<int>(jlp1->size()) >= rmesh);
+    }
 
-        // Peize Lin accelerate 2017-10-02
-        const std::vector<double>& jlm1_r = jlm1[ir];
-        const std::vector<double>& jlp1_r = jlp1[ir];
-        assert(jlm1_r.size()>=kmesh);
-        assert(jlp1_r.size()>=kmesh);
-        const double fac = l / (l + 1.0);
-        if (l == 0)
+    const double fac = l / (l + 1.0);
+    const double drs_pref = -ModuleBase::FOUR_PI * (l + 1) / (2.0 * l + 1);
+    const int inc = 1;
+
+    auto accumulate_radial = [&](const int ir) {
+        const std::vector<double>& jl_r = jl[ir];
+        assert(static_cast<int>(jl_r.size()) >= kmesh);
+        rs[ir] = ddot_(&kmesh, jl_r.data(), &inc, w_k1_dot_k2.data(), &inc) * ModuleBase::FOUR_PI;
+
+        if (cal_deri)
         {
-            for (int ik = 0; ik < kmesh; ++ik)
+            const std::vector<double>& jlp1_r = (*jlp1)[ir];
+            assert(static_cast<int>(jlp1_r.size()) >= kmesh);
+            double temp = ddot_(&kmesh, jlp1_r.data(), &inc, w_k1_dot_k2_k.data(), &inc);
+            if (l != 0)
             {
-                integrated_func[ik] = jlp1_r[ik] * k1_dot_k2_dot_kpoint[ik];
+                const std::vector<double>& jlm1_r = (*jlm1)[ir];
+                assert(static_cast<int>(jlm1_r.size()) >= kmesh);
+                temp -= fac * ddot_(&kmesh, jlm1_r.data(), &inc, w_k1_dot_k2_k.data(), &inc);
             }
+            drs[ir] = drs_pref * temp;
         }
-        else
-        {
-            for (int ik = 0; ik < kmesh; ++ik)
-            {
-                integrated_func[ik] = (jlp1_r[ik] - fac * jlm1_r[ik]) * k1_dot_k2_dot_kpoint[ik];
-            }
-        }
-
-        ModuleBase::Integral::Simpson_Integral(kmesh, integrated_func.data(), dk, temp);
-        drs[ir] = -ModuleBase::FOUR_PI * (l + 1) / (2.0 * l + 1) * temp;
     };
 
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) if (!omp_in_parallel())
 #endif
     for (int ir = 0; ir < rmesh; ir++)
     {
@@ -194,15 +206,11 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
 
     if (l > 0)
     {
-        std::vector<double> integrated_func(kmesh);
         double temp = 0.0;
-
         for (int ik = 0; ik < kmesh; ik++)
         {
-            integrated_func[ik] = k1_dot_k2[ik] * std::pow(kpoint[ik], l);
+            temp += w_k1_dot_k2[ik] * std::pow(kpoint[ik], l);
         }
-
-        ModuleBase::Integral::Simpson_Integral(kmesh, integrated_func.data(), dk, temp);
         rs[0] = ModuleBase::FOUR_PI / ModuleBase::Mathzone_Add1::dualfac(2 * l + 1) * temp;
     }
 
@@ -219,16 +227,18 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
                                  const std::set<size_t>& radials,
                                  std::vector<double> &rs,
                                  std::vector<double> &drs,
-                                 const ModuleBase::Sph_Bessel_Recursive::D2* psb)
+                                 const ModuleBase::Sph_Bessel_Recursive::D2* psb,
+                                 const bool cal_deri)
 {
     //	ModuleBase::TITLE("Center2_Orb","cal_ST_Phi12_R");
     ModuleBase::timer::start("Center2_Orb", "cal_ST_Phi12_R");
 
     const int kmesh = n1.getNk();
+    assert(kmesh & 1);
     const double* kpoint = n1.getKpoint();
     const double dk = n1.getDk();
 
-    std::vector<double> k1_dot_k2(kmesh);
+    std::vector<double> k1_dot_k2(kmesh, 0.0);
     switch (job)
     {
     case 1: // calculate overlap
@@ -263,62 +273,66 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
         break;
     }
 
-    std::vector<double> k1_dot_k2_dot_kpoint(kmesh);
-    for (int ik = 0; ik < kmesh; ik++)
+    const double w_end = dk / 3.0;
+    const double w_odd = (4.0 * dk) / 3.0;
+    const double w_even = (2.0 * dk) / 3.0;
+    std::vector<double> w_k1_dot_k2(kmesh);
+    w_k1_dot_k2[0] = k1_dot_k2[0] * w_end;
+    w_k1_dot_k2[kmesh - 1] = k1_dot_k2[kmesh - 1] * w_end;
+    for (int ik = 1; ik < kmesh - 1; ++ik)
     {
-        k1_dot_k2_dot_kpoint[ik] = k1_dot_k2[ik] * kpoint[ik];
+        w_k1_dot_k2[ik] = k1_dot_k2[ik] * ((ik & 1) ? w_odd : w_even);
     }
 
-    std::vector<double> integrated_func(kmesh);
+    std::vector<double> w_k1_dot_k2_k;
+    if (cal_deri)
+    {
+        w_k1_dot_k2_k.resize(kmesh);
+        for (int ik = 0; ik < kmesh; ++ik)
+        {
+            w_k1_dot_k2_k[ik] = w_k1_dot_k2[ik] * kpoint[ik];
+        }
+    }
 
-    assert(psb->get_jlx().size()>=l+2);
-    const int lm1 = (l>0) ? (l-1) : 0;
-    const std::vector<std::vector<double>>& jlm1 = psb->get_jlx().at(lm1);
+    assert(psb->get_jlx().size() >= static_cast<size_t>(cal_deri ? l + 2 : l + 1));
     const std::vector<std::vector<double>>& jl = psb->get_jlx().at(l);
-    const std::vector<std::vector<double>>& jlp1 = psb->get_jlx().at(l+1);
+    const std::vector<std::vector<double>>* jlm1 = nullptr;
+    const std::vector<std::vector<double>>* jlp1 = nullptr;
+    if (cal_deri)
+    {
+        const int lm1 = (l > 0) ? (l - 1) : 0;
+        jlm1 = &psb->get_jlx().at(lm1);
+        jlp1 = &psb->get_jlx().at(l + 1);
+    }
+
+    const double fac = l / (l + 1.0);
+    const double drs_pref = -ModuleBase::FOUR_PI * (l + 1) / (2.0 * l + 1);
+    const int inc = 1;
 
     for (const size_t& ir: radials)
     {
-        // if(rs[ir])  => rs[ir]  has been calculated
-        // if(drs[ir]) => drs[ir] has been calculated
-        // Actually, if(ir[ir]||dr[ir]) is enough. Double insurance for the sake of avoiding numerical errors
-        if (rs.at(ir) && drs.at(ir)) {
+        if (cal_deri ? (rs.at(ir) && drs.at(ir)) : (rs.at(ir) != 0.0))
+        {
             continue;
         }
 
         const std::vector<double>& jl_r = jl[ir];
-        assert(jl_r.size()>=kmesh);
-        for (int ik = 0; ik < kmesh; ++ik)
-        {
-            integrated_func[ik] = jl_r[ik] * k1_dot_k2[ik];
-        }
-        double temp = 0.0;
+        assert(static_cast<int>(jl_r.size()) >= kmesh);
+        rs.at(ir) = ddot_(&kmesh, jl_r.data(), &inc, w_k1_dot_k2.data(), &inc) * ModuleBase::FOUR_PI;
 
-        ModuleBase::Integral::Simpson_Integral(kmesh, ModuleBase::GlobalFunc::VECTOR_TO_PTR(integrated_func), dk, temp);
-        rs.at(ir) = temp * ModuleBase::FOUR_PI;
-
-        const std::vector<double>& jlm1_r = jlm1.at(ir);
-        const std::vector<double>& jlp1_r = jlp1.at(ir);
-        assert(jlm1_r.size()>=kmesh);
-        assert(jlp1_r.size()>=kmesh);
-        const double fac = l / (l + 1.0);
-        if (l == 0)
+        if (cal_deri)
         {
-            for (int ik = 0; ik < kmesh; ++ik)
+            const std::vector<double>& jlp1_r = jlp1->at(ir);
+            assert(static_cast<int>(jlp1_r.size()) >= kmesh);
+            double temp = ddot_(&kmesh, jlp1_r.data(), &inc, w_k1_dot_k2_k.data(), &inc);
+            if (l != 0)
             {
-                integrated_func[ik] = jlp1_r[ik] * k1_dot_k2_dot_kpoint[ik];
+                const std::vector<double>& jlm1_r = jlm1->at(ir);
+                assert(static_cast<int>(jlm1_r.size()) >= kmesh);
+                temp -= fac * ddot_(&kmesh, jlm1_r.data(), &inc, w_k1_dot_k2_k.data(), &inc);
             }
+            drs.at(ir) = drs_pref * temp;
         }
-        else
-        {
-            for (int ik = 0; ik < kmesh; ++ik)
-            {
-                integrated_func[ik] = (jlp1_r[ik] - fac * jlm1_r[ik]) * k1_dot_k2_dot_kpoint[ik];
-            }
-        }
-
-        ModuleBase::Integral::Simpson_Integral(kmesh, ModuleBase::GlobalFunc::VECTOR_TO_PTR(integrated_func), dk, temp);
-        drs.at(ir) = -ModuleBase::FOUR_PI * (l + 1) / (2.0 * l + 1) * temp;
     }
 
     // cal rs[0] special
@@ -326,17 +340,11 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
     {
         if (radials.find(0) != radials.end())
         {
+            double temp = 0.0;
             for (int ik = 0; ik < kmesh; ik++)
             {
-                integrated_func[ik] = k1_dot_k2[ik] * pow(kpoint[ik], l);
+                temp += w_k1_dot_k2[ik] * std::pow(kpoint[ik], l);
             }
-            double temp = 0.0;
-
-            ModuleBase::Integral::Simpson_Integral(kmesh,
-                                                   ModuleBase::GlobalFunc::VECTOR_TO_PTR(integrated_func),
-                                                   dk,
-                                                   temp);
-
             // PLEASE try to make dualfac function as input parameters
             // mohan note 2021-03-23
             rs.at(0) = ModuleBase::FOUR_PI / ModuleBase::Mathzone_Add1::dualfac(2 * l + 1) * temp;

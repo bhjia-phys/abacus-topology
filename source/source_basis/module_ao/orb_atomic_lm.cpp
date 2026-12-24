@@ -51,7 +51,8 @@ void Numerical_Orbital_Lm::set_orbital_info
 	const double &dr_uniform_in,
 	bool flag_plot,				// Peize Lin add flag_plot 2016-08-31
 	bool flag_sbpool,			// Peize Lin add flag_sbpool 2017-10-02
-	const bool &force_flag // mohan add 2021-05-07
+	const bool &force_flag, // mohan add 2021-05-07
+	const bool flag_uniform
 )
 {
 	copy_parameter(
@@ -134,7 +135,10 @@ void Numerical_Orbital_Lm::set_orbital_info
 		this->use_uniform(dr_uniform);
 	}
 	*/
-	this->extra_uniform(dr_uniform, force_flag);
+	if (flag_uniform)
+	{
+		this->extra_uniform(dr_uniform, force_flag);
+	}
 
 	switch(psi_type)
 	{

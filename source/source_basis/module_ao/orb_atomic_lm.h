@@ -58,7 +58,8 @@ class Numerical_Orbital_Lm
 		const double &dr_uniform,
 		bool flag_plot,						// Peize Lin add flag_plot 2016-08-31
 		bool flag_sbpool,					// Peize Lin add flag_sbpool 2017-10-02
-		const bool &force_flag // mohan add 2021-05-07
+		const bool &force_flag, // mohan add 2021-05-07
+		const bool flag_uniform = true
 	);
 
 private:

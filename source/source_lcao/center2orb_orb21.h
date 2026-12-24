@@ -13,20 +13,28 @@
 #include "source_basis/module_ao/orb_gaunt_table.h"
 
 #include <map>
+#include <memory>
 #include <set>
 #include <vector>
 
 class Center2_Orb::Orb21
 {
   public:
+    using SharedOrbMap = std::shared_ptr<const std::map<int, Numerical_Orbital_Lm>>;
+
     Orb21(const Numerical_Orbital_Lm& nA1_in,
           const Numerical_Orbital_Lm& nA2_in,
           const Numerical_Orbital_Lm& nB_in,
           const ModuleBase::Sph_Bessel_Recursive::D2* psb,
-          const ORB_gaunt_table& MGT_in);
+          const ORB_gaunt_table& MGT_in,
+          SharedOrbMap shared_nA_in = nullptr);
 
-    void init_radial_table();
-    void init_radial_table(const std::set<size_t>& radials); // unit: Bohr/MOT.dr
+    static std::map<int, Numerical_Orbital_Lm> build_nA_map(
+        const Numerical_Orbital_Lm& nA1_in,
+        const Numerical_Orbital_Lm& nA2_in);
+
+    void init_radial_table(const bool cal_deri = true);
+    void init_radial_table(const std::set<size_t>& radials, const bool cal_deri = true); // unit: Bohr/MOT.dr
 
     double cal_overlap(const ModuleBase::Vector3<double>& RA,
                        const ModuleBase::Vector3<double>& RB, // unit: Bohr
@@ -48,6 +56,7 @@ class Center2_Orb::Orb21
     const ModuleBase::Sph_Bessel_Recursive::D2* psb_ = nullptr;
     const ORB_gaunt_table& MGT;
 
+    SharedOrbMap shared_nA_;
     std::map<int, Numerical_Orbital_Lm> nA;
     std::map<int, Center2_Orb::Orb11> orb11s;
 };
