@@ -1197,6 +1197,11 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 	    }
 
 		this->MGT = std::make_shared<ORB_gaunt_table>();
+#ifdef __MPI
+		const Parallel_Common::SharedMemoryContext sharing(this->mpi_comm);
+#else
+		const Parallel_Common::SharedMemoryContext sharing;
+#endif
 		for(const auto &settings_list : this->coulomb_settings)
 		{
 		const auto tail_mode = EwaldVqDetail::parse_tail_mode(this->info.ewald_tail_check);
@@ -1215,7 +1220,7 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 		this->exx_objs[settings_list.first].cv.set_orbitals(ucell, orb,
 															this->lcaos, this->abfs, this->exx_objs[settings_list.first].abfs_ccp,
 															this->info.kmesh_times, this->MGT, settings_list.second.first,
-															this->abfs_old_to_new_per_type );
+															this->abfs_old_to_new_per_type, sharing );
 				if (settings_list.first == Conv_Coulomb_Pot_K::Coulomb_Method::Ewald)
 				{
 						this->exx_objs[settings_list.first].evq.init(ucell, orb,
@@ -1295,6 +1300,11 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 	    }
 
 		this->MGT = std::make_shared<ORB_gaunt_table>();
+#ifdef __MPI
+		const Parallel_Common::SharedMemoryContext sharing(this->mpi_comm);
+#else
+		const Parallel_Common::SharedMemoryContext sharing;
+#endif
 		for(const auto &settings_list : this->coulomb_settings)
 		{
 		const auto tail_mode = EwaldVqDetail::parse_tail_mode(this->info.ewald_tail_check);
@@ -1313,7 +1323,7 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 		this->exx_objs[settings_list.first].cv.set_orbitals(ucell, orb,
 															this->lcaos, this->abfs, this->exx_objs[settings_list.first].abfs_ccp,
 															this->info.kmesh_times, this->MGT, settings_list.second.first && init_C,
-															this->abfs_old_to_new_per_type );
+															this->abfs_old_to_new_per_type, sharing );
 				if (settings_list.first == Conv_Coulomb_Pot_K::Coulomb_Method::Ewald)
 				{
 						this->exx_objs[settings_list.first].evq.init(ucell, orb,
@@ -1435,6 +1445,11 @@ void Exx_LRI<Tdata>::init_spencer(
         this->abfs,
         center2_settings->second.second,
         this->info.ccp_rmesh_times);
+#ifdef __MPI
+    const Parallel_Common::SharedMemoryContext sharing(this->mpi_comm);
+#else
+    const Parallel_Common::SharedMemoryContext sharing;
+#endif
     this->exx_objs[Conv_Coulomb_Pot_K::Coulomb_Method::Center2].cv.set_orbitals(
         ucell,
         orb,
@@ -1443,7 +1458,9 @@ void Exx_LRI<Tdata>::init_spencer(
         this->exx_objs[Conv_Coulomb_Pot_K::Coulomb_Method::Center2].abfs_ccp,
         this->info.kmesh_times,
         this->MGT,
-        center2_settings->second.first);
+        center2_settings->second.first,
+        {},
+        sharing);
 
 	ModuleBase::timer::end("Exx_LRI", "init_spencer");
 }
@@ -1495,6 +1512,11 @@ void Exx_LRI<Tdata>::init_spencer(const MPI_Comm& mpi_comm_in,
         this->abfs,
         center2_settings->second.second,
         this->info.ccp_rmesh_times);
+#ifdef __MPI
+    const Parallel_Common::SharedMemoryContext sharing(this->mpi_comm);
+#else
+    const Parallel_Common::SharedMemoryContext sharing;
+#endif
     this->exx_objs[Conv_Coulomb_Pot_K::Coulomb_Method::Center2].cv.set_orbitals(
         ucell,
         orb,
@@ -1503,7 +1525,9 @@ void Exx_LRI<Tdata>::init_spencer(const MPI_Comm& mpi_comm_in,
         this->exx_objs[Conv_Coulomb_Pot_K::Coulomb_Method::Center2].abfs_ccp,
         this->info.kmesh_times,
         this->MGT,
-        center2_settings->second.first);
+        center2_settings->second.first,
+        {},
+        sharing);
 
     ModuleBase::timer::tick("Exx_LRI", "init_spencer");
 }

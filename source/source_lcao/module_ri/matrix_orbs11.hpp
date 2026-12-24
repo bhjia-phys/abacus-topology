@@ -30,23 +30,26 @@ RI::Tensor<Tdata> Matrix_Orbs11::cal_overlap_matrix(
 		default:	throw std::invalid_argument(std::string(__FILE__)+" line "+std::to_string(__LINE__));
 	}
 
+	const ModuleBase::Vector3<double> position_A = tauA * lat0;
+	const ModuleBase::Vector3<double> position_B = tauB * lat0;
 	for( const auto &co3 : center2_orb11_s.at(TA).at(TB) )
 	{
 		const int LA = co3.first;
 		for( const auto &co4 : co3.second )
 		{
 			const size_t NA = co4.first;
-			for( size_t MA=0; MA!=2*LA+1; ++MA )
+			for( const auto &co5 : co4.second )
 			{
-				for( const auto &co5 : co4.second )
+				const int LB = co5.first;
+				for( const auto &co6 : co5.second )
 				{
-					const int LB = co5.first;
-					for( const auto &co6 : co5.second )
+					const size_t NB = co6.first;
+					const std::vector<double> overlaps = co6.second.cal_overlap(position_A, position_B);
+					for( size_t MA=0; MA!=2*LA+1; ++MA )
 					{
-						const size_t NB = co6.first;
 						for( size_t MB=0; MB!=2*LB+1; ++MB )
 						{
-							const Tdata overlap = co6.second.cal_overlap( tauA*lat0, tauB*lat0, MA, MB );
+							const Tdata overlap = overlaps[MA * (2 * LB + 1) + MB];
 							const size_t iA = index_A[TA][LA][NA][MA];
 							const size_t iB = index_B[TB][LB][NB][MB];
 							switch(matrix_order)
@@ -88,23 +91,28 @@ std::array<RI::Tensor<Tdata>,3> Matrix_Orbs11::cal_grad_overlap_matrix(
 		}
 	}
 
+	const ModuleBase::Vector3<double> position_A = tauA * lat0;
+	const ModuleBase::Vector3<double> position_B = tauB * lat0;
 	for( const auto &co3 : center2_orb11_s.at(TA).at(TB) )
 	{
 		const int LA = co3.first;
 		for( const auto &co4 : co3.second )
 		{
 			const size_t NA = co4.first;
-			for( size_t MA=0; MA!=2*LA+1; ++MA )
+			for( const auto &co5 : co4.second )
 			{
-				for( const auto &co5 : co4.second )
+				const int LB = co5.first;
+				for( const auto &co6 : co5.second )
 				{
-					const int LB = co5.first;
-					for( const auto &co6 : co5.second )
+					const size_t NB = co6.first;
+					const std::vector<ModuleBase::Vector3<double>> grad_overlaps
+						= co6.second.cal_grad_overlap(position_A, position_B);
+					for( size_t MA=0; MA!=2*LA+1; ++MA )
 					{
-						const size_t NB = co6.first;
 						for( size_t MB=0; MB!=2*LB+1; ++MB )
 						{
-							const std::array<double,3> grad_overlap = RI_Util::Vector3_to_array3(co6.second.cal_grad_overlap( tauA*lat0, tauB*lat0, MA, MB ));
+							const std::array<double,3> grad_overlap
+								= RI_Util::Vector3_to_array3(grad_overlaps[MA * (2 * LB + 1) + MB]);
 							const size_t iA = index_A[TA][LA][NA][MA];
 							const size_t iB = index_B[TB][LB][NB][MB];
 							for(size_t i=0; i<m.size(); ++i)

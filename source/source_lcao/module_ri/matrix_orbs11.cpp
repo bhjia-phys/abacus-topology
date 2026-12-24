@@ -44,10 +44,9 @@ void Matrix_Orbs11::init(
     const double rmax
         = Exx_Abfs::Construct_Orbs::get_Rmax(orb_A)
         + Exx_Abfs::Construct_Orbs::get_Rmax(orb_B);
-    // Match Center2_Orb::get_rmesh (+5, rounded up to odd) so psb->jlx[l]
-    // is never 2 elements shorter than Orb11::init_radial_table's rmesh.
-    int Rmesh = static_cast<int>(rmax / dr) + 5;
-    Rmesh += 1 - Rmesh % 2;
+    // The radial tables of the orbital pairs are read up to
+    // Center2_Orb::get_rmesh, so the Bessel table must have that length.
+    const int Rmesh = Center2_Orb::get_bessel_table_length(rmax, dr);
     Center2_Orb::init_Table_Spherical_Bessel(Lmax_used,
                                              dr,
                                              dk,
@@ -98,29 +97,31 @@ void Matrix_Orbs11::init_radial(const LCAO_Orbitals& orb_A, const LCAO_Orbitals&
 
 void Matrix_Orbs11::init_radial_table(const bool cal_deri)
 {
+    const Parallel_Common::SharedMemoryContext private_storage;
+    this->init_radial_table(private_storage, cal_deri, false);
+}
+
+void Matrix_Orbs11::init_radial_table(const Parallel_Common::SharedMemoryContext& sharing,
+                                      const bool cal_deri,
+                                      const bool use_gpu)
+{
     ModuleBase::TITLE("Matrix_Orbs11", "init_radial_table");
     ModuleBase::timer::start("Matrix_Orbs11", "init_radial_table");
-    std::vector<Center2_Orb::Orb11*> orbs;
+    std::vector<Center2_Orb::Orb11*> orbitals;
     for (auto& coA: center2_orb11_s) {
         for (auto& coB: coA.second) {
             for (auto& coC: coB.second) {
                 for (auto& coD: coC.second) {
                     for (auto& coE: coD.second) {
                         for (auto& coF: coE.second) {
-                            orbs.push_back(&coF.second);
+                            orbitals.push_back(&coF.second);
                         }
                     }
                 }
             }
         }
     }
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic)
-#endif
-    for (size_t idx = 0; idx < orbs.size(); ++idx)
-    {
-        orbs[idx]->init_radial_table(cal_deri);
-    }
+    Center2_Orb::Orb11::init_radial_table(orbitals, use_gpu, sharing, cal_deri);
     ModuleBase::timer::end("Matrix_Orbs11", "init_radial_table");
 }
 

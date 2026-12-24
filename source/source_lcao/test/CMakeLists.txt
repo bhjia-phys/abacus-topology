@@ -50,4 +50,35 @@ AddTest(
   LIBS parameter base device
   SOURCES test_init_chg_hr_error.cpp
 )
+
+AddTest(
+  TARGET MODULE_LCAO_shared_radial_tables
+  LIBS parameter base device container
+  SOURCES center2orb_radial_tables_test.cpp
+          ../center2orb.cpp
+          ../center2orb_orb11.cpp
+          ../center2orb_orb21.cpp
+          ${ABACUS_SOURCE_DIR}/source_basis/module_ao/orb_atomic_lm.cpp
+          ${ABACUS_SOURCE_DIR}/source_basis/module_ao/orb_gaunt_table.cpp
+)
+
+set_tests_properties(
+  MODULE_LCAO_shared_radial_tables
+  PROPERTIES
+    ENVIRONMENT
+    "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;GTEST_FILTER=-*RequiredShared*"
+)
+
+if(ENABLE_MPI)
+  add_test(
+    NAME MODULE_LCAO_shared_radial_tables_mpi
+    COMMAND mpirun -np 2 ./MODULE_LCAO_shared_radial_tables --gtest_filter=*RequiredShared*
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(
+    MODULE_LCAO_shared_radial_tables_mpi
+    PROPERTIES PROCESSORS 2 TIMEOUT 180 ENVIRONMENT
+               "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+  )
+endif()
 endif()

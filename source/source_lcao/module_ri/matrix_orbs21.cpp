@@ -47,10 +47,9 @@ void Matrix_Orbs21::init(
     const double rmax
         = std::min({Exx_Abfs::Construct_Orbs::get_Rmax(orb_A1), Exx_Abfs::Construct_Orbs::get_Rmax(orb_A2)})
         + Exx_Abfs::Construct_Orbs::get_Rmax(orb_B);
-    // Match Center2_Orb::get_rmesh (+5, rounded up to odd) so psb->jlx[l]
-    // is never 2 elements shorter than Orb11/Orb21::init_radial_table's rmesh.
-    int Rmesh = static_cast<int>(rmax / dr) + 5;
-    Rmesh += 1 - Rmesh % 2;
+    // The radial tables of the orbital pairs are read up to
+    // Center2_Orb::get_rmesh, so the Bessel table must have that length.
+    const int Rmesh = Center2_Orb::get_bessel_table_length(rmax, dr);
     assert(orb_A1.size() == orb_A2.size());
 
     // Check if orb_B has any orbitals before precomputing deduplicated nA product maps.
@@ -160,9 +159,17 @@ void Matrix_Orbs21::init_radial(const std::vector<std::vector<std::vector<Numeri
 
 void Matrix_Orbs21::init_radial_table(const bool cal_deri)
 {
+    const Parallel_Common::SharedMemoryContext private_storage;
+    this->init_radial_table(private_storage, cal_deri, false);
+}
+
+void Matrix_Orbs21::init_radial_table(const Parallel_Common::SharedMemoryContext& sharing,
+                                      const bool cal_deri,
+                                      const bool use_gpu)
+{
     ModuleBase::TITLE("Matrix_Orbs21", "init_radial_table");
     ModuleBase::timer::start("Matrix_Orbs21", "init_radial_table");
-    std::vector<Center2_Orb::Orb21*> orbs;
+    std::vector<Center2_Orb::Orb21*> orbitals;
     for (auto& coA: center2_orb21_s)
     {
         for (auto& coB: coA.second)
@@ -179,7 +186,7 @@ void Matrix_Orbs21::init_radial_table(const bool cal_deri)
                             {
                                 for (auto& coH: coG.second)
                                 {
-                                    orbs.push_back(&coH.second);
+                                    orbitals.push_back(&coH.second);
                                 }
                             }
                         }
@@ -188,13 +195,7 @@ void Matrix_Orbs21::init_radial_table(const bool cal_deri)
             }
         }
     }
-#ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic)
-#endif
-    for (size_t idx = 0; idx < orbs.size(); ++idx)
-    {
-        orbs[idx]->init_radial_table(cal_deri);
-    }
+    Center2_Orb::Orb21::init_radial_table(orbitals, use_gpu, sharing, cal_deri);
     ModuleBase::timer::end("Matrix_Orbs21", "init_radial_table");
 }
 

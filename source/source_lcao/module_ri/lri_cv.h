@@ -11,6 +11,7 @@
 #include "source_basis/module_ao/orb_atomic_lm.h"
 #include "source_lcao/module_ri/abfs_vector3_order.h"
 #include "source_base/element_basis_index.h"
+#include "source_base/parallel_shared_memory.h"
 
 #include <RI/global/Tensor.h>
 #include <RI/global/Global_Func-2.h>
@@ -41,8 +42,9 @@ public:
 		const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> &abfs_ccp_in,
 		const double &kmesh_times,
 		std::shared_ptr<ORB_gaunt_table> MGT,
-        const bool& init_C,
-		const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new = {});
+		const bool& init_C,
+		const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new = {},
+		const Parallel_Common::SharedMemoryContext &sharing = Parallel_Common::SharedMemoryContext());
 	void set_index_abfs(
 		const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> &abfs_in,
 		const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new = {});

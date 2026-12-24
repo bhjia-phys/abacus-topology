@@ -104,3 +104,27 @@ add_test(NAME MODULE_BASE_parallel_2d_test_para
         COMMAND ${BASH} blacs_connector_test.sh
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   )
+
+AddTest(
+  TARGET MODULE_BASE_parallel_shared_memory
+  LIBS parameter base device
+  SOURCES parallel_shared_memory_test.cpp
+)
+
+set_tests_properties(
+  MODULE_BASE_parallel_shared_memory
+  PROPERTIES
+    ENVIRONMENT
+    "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;GTEST_FILTER=-*RequiredShared*"
+)
+
+add_test(
+  NAME MODULE_BASE_parallel_shared_memory_mpi
+  COMMAND mpirun -np 2 ./MODULE_BASE_parallel_shared_memory --gtest_filter=*RequiredShared*
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(
+  MODULE_BASE_parallel_shared_memory_mpi
+  PROPERTIES PROCESSORS 2 TIMEOUT 120 ENVIRONMENT
+             "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)

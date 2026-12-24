@@ -7,6 +7,7 @@
 #define MATRIX_ORB21_H
 
 #include "source_base/element_basis_index.h"
+#include "source_base/parallel_shared_memory.h"
 #include "source_base/vector3.h"
 #include "source_basis/module_ao/orb_gaunt_table.h"
 #include "source_basis/module_ao/orb_read.h"
@@ -29,6 +30,9 @@ class Matrix_Orbs21
         const double kmesh_times);       // extend Kcut, keep dK
 
     void init_radial_table(const bool cal_deri = true);
+    void init_radial_table(const Parallel_Common::SharedMemoryContext& sharing,
+                           const bool cal_deri = true,
+                           const bool use_gpu = false);
     void init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs, const bool cal_deri = true); // unit: ucell.lat0
     void clear()
     {

@@ -46,8 +46,9 @@ void LRI_CV<Tdata>::set_orbitals(
 	const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> &abfs_ccp_in,
 	const double &kmesh_times,
 	std::shared_ptr<ORB_gaunt_table> MGT,
-    const bool& init_C,
-	const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new)
+	const bool& init_C,
+	const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new,
+	const Parallel_Common::SharedMemoryContext &sharing)
 {
 	ModuleBase::TITLE("LRI_CV", "set_orbitals");
 	ModuleBase::timer::tick("LRI_CV", "set_orbitals");
@@ -77,10 +78,10 @@ void LRI_CV<Tdata>::set_orbitals(
 			ucell, orb, kmesh_times);
 
     const bool cal_deri = PARAM.inp.cal_force || PARAM.inp.cal_stress;
-    this->m_abfs_abfs.init_radial_table(cal_deri);
-	    if (init_C) {
-	        this->m_abfslcaos_lcaos.init_radial_table(cal_deri);
-	    }
+    this->m_abfs_abfs.init_radial_table(sharing, cal_deri);
+    if (init_C) {
+        this->m_abfslcaos_lcaos.init_radial_table(sharing, cal_deri);
+    }
 
 	ModuleBase::timer::tick("LRI_CV", "set_orbitals");
 }
