@@ -32,6 +32,11 @@ configuration, possibly combined with time reversal. For an on/off comparison,
 use a common converged density and keep the structure, basis, k mesh and
 numerical thresholds fixed.
 
+Set `rpa_cal_exx 0` when exporting LibRPA inputs for GW/QSGW without needing
+ABACUS's post-SCF `rpa_lcao_exx` / `Etot_without_rpa` energy. The default is
+`rpa_cal_exx 1`, which preserves legacy RPA energy output and is automatically
+forced on if `ABACUS_DUMP_EXX_AO` is set.
+
 ## Common symmetry operation block in `stru_out`
 
 The existing physical lattice/position units and spatial `row` convention

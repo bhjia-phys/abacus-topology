@@ -2147,7 +2147,8 @@ void Exx_LRI<Tdata>::cal_cut_coulomb_cs(
 	std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_cut,
 	std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Cs,
 	const UnitCell& ucell,
-	const bool write_cv)
+	const bool write_cv,
+	const bool set_exx_lri)
 {
 	ModuleBase::TITLE("Exx_LRI", "cal_cut_coulomb_cs");
 	ModuleBase::timer::start("Exx_LRI", "cal_cut_coulomb_cs");
@@ -2192,7 +2193,10 @@ void Exx_LRI<Tdata>::cal_cut_coulomb_cs(
 	{
 		LRI_CV_Tools::write_Vs_abf(Vs_cut, this->runtime.output_dir + "Vs_cut");
 	}
-	this->exx_lri.set_Vs(Vs_cut, this->info.V_threshold);
+	if (set_exx_lri)
+	{
+		this->exx_lri.set_Vs(Vs_cut, this->info.V_threshold);
+	}
 
 	const std::array<Tcell, Ndim> period_Cs = LRI_CV_Tools::cal_latvec_range<Tcell>(2, ucell, orb_cutoff_);
 	const std::pair<std::vector<TA>, std::vector<std::vector<std::pair<TA, std::array<Tcell, Ndim>>>>> list_As_Cs
@@ -2214,7 +2218,10 @@ void Exx_LRI<Tdata>::cal_cut_coulomb_cs(
 	{
 		LRI_CV_Tools::write_Cs_ao(Cs, this->runtime.output_dir + "Cs");
 	}
-	this->exx_lri.set_Cs(Cs, this->info.C_threshold);
+	if (set_exx_lri)
+	{
+		this->exx_lri.set_Cs(Cs, this->info.C_threshold);
+	}
 
 	ModuleBase::timer::end("Exx_LRI", "cal_cut_coulomb_cs");
 }

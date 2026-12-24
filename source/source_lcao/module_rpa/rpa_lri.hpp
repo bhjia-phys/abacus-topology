@@ -1079,8 +1079,11 @@ void RPA_LRI<T, Tdata>::postSCF(const UnitCell& ucell,
                                  "out_librpa_reader_version=1, and shrink ABFs.");
     }
 
+    const bool dump_exx_ao = RpaLriDetail::debug_dump_exx_ao_enabled();
+    const bool do_cal_exx = this->runtime.input.rpa_cal_exx || dump_exx_ao;
+
     this->cal_postSCF_exx(dm, mpi_comm_in, ucell, kv, orb, parav);
-    if (RpaLriDetail::debug_dump_exx_ao_enabled())
+    if (dump_exx_ao)
     {
         const std::string file_name_exx
             = this->runtime.global_out_dir + "HexxR" + std::to_string(this->runtime.rank);
@@ -1095,12 +1098,22 @@ void RPA_LRI<T, Tdata>::postSCF(const UnitCell& ucell,
     std::cout << "rpa_pca_threshold: " << this->info.pca_threshold << std::endl;
     std::cout << "rpa_ccp_rmesh_times_cut: " << this->ccp_rmesh_times_cut << std::endl;
     std::cout << "rpa_ccp_rmesh_times_ewald: " << this->ccp_rmesh_times_ewald << std::endl;
-    std::cout << "rpa_lcao_exx(Ha): " << std::fixed << std::setprecision(15) << exx_cut_coulomb->Eexx / 2.0 << std::endl;
+    if (do_cal_exx)
+    {
+        std::cout << "rpa_lcao_exx(Ha): " << std::fixed << std::setprecision(15) << exx_cut_coulomb->Eexx / 2.0 << std::endl;
 
-    std::cout << "etxc(Ha): " << std::fixed << std::setprecision(15) << pelec->f_en.etxc / 2.0 << std::endl;
-    std::cout << "etot(Ha): " << std::fixed << std::setprecision(15) << pelec->f_en.etot / 2.0 << std::endl;
-    std::cout << "Etot_without_rpa(Ha): " << std::fixed << std::setprecision(15)
-              << (pelec->f_en.etot - pelec->f_en.etxc + exx_cut_coulomb->Eexx) / 2.0 << std::endl;
+        std::cout << "etxc(Ha): " << std::fixed << std::setprecision(15) << pelec->f_en.etxc / 2.0 << std::endl;
+        std::cout << "etot(Ha): " << std::fixed << std::setprecision(15) << pelec->f_en.etot / 2.0 << std::endl;
+        std::cout << "Etot_without_rpa(Ha): " << std::fixed << std::setprecision(15)
+                  << (pelec->f_en.etot - pelec->f_en.etxc + exx_cut_coulomb->Eexx) / 2.0 << std::endl;
+    }
+    else
+    {
+        std::cout << "etxc(Ha): " << std::fixed << std::setprecision(15) << pelec->f_en.etxc / 2.0 << std::endl;
+        std::cout << "etot(Ha): " << std::fixed << std::setprecision(15) << pelec->f_en.etot / 2.0 << std::endl;
+        std::cout << "Post-SCF EXX energy skipped by rpa_cal_exx = 0 "
+                  << "(rpa_lcao_exx and Etot_without_rpa not evaluated)." << std::endl;
+    }
     exx_cut_coulomb.reset();
     RpaLriDetail::trim_malloc_cache();
 
@@ -1162,17 +1175,15 @@ void RPA_LRI<T, Tdata>::cal_postSCF_exx(const module_dm::DensityMatrix<T, Tdata>
     this->p_kv = &kv;
     this->orb_cutoff_ = orb.cutoffs();
 
-    Mix_DMk_2D<T> mix_DMk_2D;
-    this->use_spacegroup_symmetry_ = (this->runtime.input.nspin < 4 && ModuleSymmetry::Symmetry::symm_flag == 1);
-    if (this->use_spacegroup_symmetry_)
-        {mix_DMk_2D.set_nks(kv.get_nkstot_nospin() * (this->runtime.input.nspin == 2 ? 2 : 1));}
-    else
-        {mix_DMk_2D.set_nks(kv.get_nks());}
+    const bool dump_exx_ao = RpaLriDetail::debug_dump_exx_ao_enabled();
+    const bool do_cal_exx = this->runtime.input.rpa_cal_exx || dump_exx_ao;
+    if (!this->runtime.input.rpa_cal_exx && dump_exx_ao && this->runtime.rank == 0)
+    {
+        std::cout << "ABACUS_DUMP_EXX_AO is enabled: overriding rpa_cal_exx = 0 to compute post-SCF Hexx."
+                  << std::endl;
+    }
 
-    // The post-SCF density is only initialized through restart_all().  That
-    // path still needs a live mixing engine to initialize per-k-point state;
-    // no subsequent mixing step is performed here.
-    mix_DMk_2D.set_mixing_plain(0.0);
+    this->use_spacegroup_symmetry_ = (this->runtime.input.nspin < 4 && ModuleSymmetry::Symmetry::symm_flag == 1);
     if (this->use_spacegroup_symmetry_)
     {
         const std::array<Tcell, Ndim> period = RI_Util::get_Born_vonKarmen_period(kv);
@@ -1180,18 +1191,35 @@ void RPA_LRI<T, Tdata>::cal_postSCF_exx(const module_dm::DensityMatrix<T, Tdata>
         this->symmetry_rotation_.find_irreducible_sector(ucell.symm, ucell.atoms, ucell.st, Rs, period, ucell.lat);
         // set Lmax of the rotation matrices to max(l_ao, l_abf), to support rotation under ABF
         this->symmetry_rotation_.set_abfs_Lmax(this->runtime.abfs_lmax);
-        this->symmetry_rotation_.cal_Ms(kv, ucell, parav, this->runtime.input.nspin);
-        mix_DMk_2D.mix(this->symmetry_rotation_.restore_dm(kv, dm.get_dmk_vec(), parav), true);
     }
-    else { mix_DMk_2D.mix(dm.get_dmk_vec(), true); }
 
-    const std::vector<std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>> Ds
-        = RI_2D_Comm::split_m2D_ktoR<Tdata>(ucell,
-                                            kv,
-                                            mix_DMk_2D.get_DMk_out(),
-                                            parav,
-                                            this->runtime.input.nspin,
-                                            this->use_spacegroup_symmetry_);
+    std::vector<std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>> Ds;
+    if (do_cal_exx)
+    {
+        Mix_DMk_2D<T> mix_DMk_2D;
+        if (this->use_spacegroup_symmetry_)
+            {mix_DMk_2D.set_nks(kv.get_nkstot_nospin() * (this->runtime.input.nspin == 2 ? 2 : 1));}
+        else
+            {mix_DMk_2D.set_nks(kv.get_nks());}
+
+        // The post-SCF density is only initialized through restart_all().  That
+        // path still needs a live mixing engine to initialize per-k-point state;
+        // no subsequent mixing step is performed here.
+        mix_DMk_2D.set_mixing_plain(0.0);
+        if (this->use_spacegroup_symmetry_)
+        {
+            this->symmetry_rotation_.cal_Ms(kv, ucell, parav, this->runtime.input.nspin);
+            mix_DMk_2D.mix(this->symmetry_rotation_.restore_dm(kv, dm.get_dmk_vec(), parav), true);
+        }
+        else { mix_DMk_2D.mix(dm.get_dmk_vec(), true); }
+
+        Ds = RI_2D_Comm::split_m2D_ktoR<Tdata>(ucell,
+                                               kv,
+                                               mix_DMk_2D.get_DMk_out(),
+                                               parav,
+                                               this->runtime.input.nspin,
+                                               this->use_spacegroup_symmetry_);
+    }
 
     // reserve exx_ccp_rmesh_times to calculate full Coulomb
     // Note: ccp_type=Hf and hybrid_alpha=1 were previously set on the global Exx_Info
@@ -1278,16 +1306,28 @@ void RPA_LRI<T, Tdata>::cal_postSCF_exx(const module_dm::DensityMatrix<T, Tdata>
         this->symmetry_rotation_.cal_Ms(kv, ucell, parav, this->runtime.input.nspin);
     }
 
-    // cal C and V for exx
-    this->output_cut_coulomb_cs(ucell, exx_cut_coulomb.get());
-    // cal CVCD
-    if (this->use_spacegroup_symmetry_ && this->runtime.input.exx_symmetry_realspace)
+    // cal C and V for exx (and LibRPA cut Coulomb / Cs export)
+    this->output_cut_coulomb_cs(ucell, exx_cut_coulomb.get(), do_cal_exx);
+    if (do_cal_exx)
     {
-        exx_cut_coulomb->cal_exx_elec(Ds, ucell, parav, &this->symmetry_rotation_);
+        // cal CVCD
+        if (this->use_spacegroup_symmetry_ && this->runtime.input.exx_symmetry_realspace)
+        {
+            exx_cut_coulomb->cal_exx_elec(Ds, ucell, parav, &this->symmetry_rotation_);
+        }
+        else
+        {
+            exx_cut_coulomb->cal_exx_elec(Ds, ucell, parav);
+        }
     }
     else
     {
-        exx_cut_coulomb->cal_exx_elec(Ds, ucell, parav);
+        exx_cut_coulomb->Eexx = 0.0;
+        if (this->runtime.rank == 0)
+        {
+            std::cout << "Skipping post-SCF EXX contraction (cal_exx_elec) because rpa_cal_exx = 0."
+                      << std::endl;
+        }
     }
     // cout<<"postSCF_Eexx: "<<exx_lri_rpa.Eexx<<endl;
     ModuleBase::timer::end("RPA_LRI", "cal_postSCF_exx");
@@ -1296,7 +1336,9 @@ void RPA_LRI<T, Tdata>::cal_postSCF_exx(const module_dm::DensityMatrix<T, Tdata>
 // if use shrink, output Coulomb and Cs_data in small abfs
 // otherwise, output in normal abfs
 template <typename T, typename Tdata>
-void RPA_LRI<T, Tdata>::output_cut_coulomb_cs(const UnitCell& ucell, Exx_LRI<double>* exx_lri_rpa)
+void RPA_LRI<T, Tdata>::output_cut_coulomb_cs(const UnitCell& ucell,
+                                              Exx_LRI<double>* exx_lri_rpa,
+                                              const bool set_exx_lri)
 {
     ModuleBase::TITLE("RPA_LRI", "output_cut_coulomb_cs");
     ModuleBase::timer::start("RPA_LRI", "output_cut_coulomb_cs");
@@ -1306,7 +1348,7 @@ void RPA_LRI<T, Tdata>::output_cut_coulomb_cs(const UnitCell& ucell, Exx_LRI<dou
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> tmp;
     std::cout << "Use rpa_ccp_rmesh_times=" << this->ccp_rmesh_times_cut << " to calculate cut Coulomb" << std::endl;
     // Shrink_ABFS_ORBITAL cannot exceed this angular momentum of MGT
-    exx_lri_rpa->cal_cut_coulomb_cs(Vs_cut_IJR, Cs, ucell, this->runtime.input.out_ri_cv);
+    exx_lri_rpa->cal_cut_coulomb_cs(Vs_cut_IJR, Cs, ucell, this->runtime.input.out_ri_cv, set_exx_lri);
     // MPI: {ia0, {ia1, R}} to {ia0, ia1}
     std::vector<TA> atoms(ucell.nat);
     for (int iat = 0; iat < ucell.nat; ++iat)

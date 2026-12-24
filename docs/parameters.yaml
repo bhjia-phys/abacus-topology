@@ -4740,6 +4740,14 @@ parameters:
     default_value: "10"
     unit: ""
     availability: ""
+  - name: rpa_cal_exx
+    category: Exact Exchange (LCAO)
+    type: Boolean
+    description: |
+      Whether to evaluate the post-SCF exact-exchange energy and populate the LibRI EXX engine during RPA/LibRPA export. Keep True (default) for RPA total energy (Etot_without_rpa) or when ABACUS_DUMP_EXX_AO is enabled; set False (0) to skip the unused post-SCF EXX contraction when only exporting LibRPA inputs (e.g., for GW/QSGW).
+    default_value: "True"
+    unit: ""
+    availability: "basis_type==lcao and rpa==true"
   - name: exx_symmetry_realspace
     category: Exact Exchange (LCAO)
     type: Boolean

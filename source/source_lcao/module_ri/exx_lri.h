@@ -124,7 +124,8 @@ public:
 		std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_cut_IJR,
 		std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Cs,
 		const UnitCell& ucell,
-		const bool write_cv = false);
+		const bool write_cv = false,
+		const bool set_exx_lri = true);
 	void cal_ewald_coulomb(
 		std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_full_IJR,
 		std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Cs,
@@ -161,7 +162,7 @@ public:
 
 	std::vector< std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>> Hexxs;
 	std::array<std::vector<std::vector<std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>>>, 3> dHexxs;
-	double Eexx;
+	double Eexx = 0.0;
 	ModuleBase::matrix force_exx;
 	ModuleBase::matrix stress_exx;
 

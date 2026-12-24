@@ -886,6 +886,18 @@ void ReadInput::item_exx()
         this->add_item(item);
     }
     {
+        Input_Item item("rpa_cal_exx");
+        item.annotation = "whether to compute post-SCF EXX energy during RPA/LibRPA export";
+        item.category = "Exact Exchange (LCAO)";
+        item.type = "Boolean";
+        item.description = "Whether to evaluate the post-SCF exact-exchange energy and populate the LibRI EXX engine during RPA/LibRPA export. Keep True (default) for RPA total energy (Etot_without_rpa) or when ABACUS_DUMP_EXX_AO is enabled; set False (0) to skip the unused post-SCF EXX contraction when only exporting LibRPA inputs (e.g., for GW/QSGW).";
+        item.default_value = "True";
+        item.unit = "";
+        item.set_availability("basis_type==lcao and rpa==true");
+        read_sync_bool(input.rpa_cal_exx);
+        this->add_item(item);
+    }
+    {
         Input_Item item("exx_symmetry_realspace");
         item.annotation = "whether to reduce real-space sector in Hexx calculation";
         item.category = "Exact Exchange (LCAO)";

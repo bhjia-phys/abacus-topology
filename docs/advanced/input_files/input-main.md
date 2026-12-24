@@ -340,6 +340,7 @@
     - [exx\_real\_number](#exx_real_number)
     - [exx\_singularity\_correction](#exx_singularity_correction)
     - [rpa\_ccp\_rmesh\_times](#rpa_ccp_rmesh_times)
+    - [rpa\_cal\_exx](#rpa_cal_exx)
     - [rpa\_abfs\_preorth](#rpa_abfs_preorth)
     - [rpa\_abfs\_preorth\_threshold](#rpa_abfs_preorth_threshold)
     - [exx\_symmetry\_realspace](#exx_symmetry_realspace)
@@ -3432,6 +3433,13 @@
 - **Type**: Real
 - **Description**: How many times larger the radial mesh required is to that of atomic orbitals in the postprocess calculation of the bare Coulomb matrix for RPA, GW, etc.
 - **Default**: 10
+
+### rpa_cal_exx
+
+- **Type**: Boolean
+- **Availability**: *[`basis_type`](#basis_type)==lcao and [`rpa`](#rpa)==true*
+- **Description**: Whether to evaluate the post-SCF exact-exchange energy and populate the LibRI EXX engine during RPA/LibRPA export. Keep `True` (default) when `Etot_without_rpa` is needed or when `ABACUS_DUMP_EXX_AO` is enabled. Set `False` (`0`) to skip the unused post-SCF EXX contraction when only exporting LibRPA inputs (such as for GW or QSGW).
+- **Default**: True
 
 ### rpa_abfs_preorth
 

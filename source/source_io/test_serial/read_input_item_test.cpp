@@ -1855,6 +1855,17 @@ TEST_F(InputTest, Item_test2)
         output = testing::internal::GetCapturedStdout();
         EXPECT_THAT(output, testing::HasSubstr("NOTICE"));
     }
+    { // rpa_cal_exx
+        EXPECT_EQ(param.input.rpa_cal_exx, true);
+        auto it = find_label("rpa_cal_exx", readinput.input_lists);
+        ASSERT_NE(it, readinput.input_lists.end());
+        it->second.str_values = {"0"};
+        it->second.read_value(it->second, param);
+        EXPECT_EQ(param.input.rpa_cal_exx, false);
+        it->second.str_values = {"1"};
+        it->second.read_value(it->second, param);
+        EXPECT_EQ(param.input.rpa_cal_exx, true);
+    }
     { // rpa_abfs_preorth
         EXPECT_EQ(param.input.rpa_abfs_preorth, "none");
         auto it = find_label("rpa_abfs_preorth", readinput.input_lists);
