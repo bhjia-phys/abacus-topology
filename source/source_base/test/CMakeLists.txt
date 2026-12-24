@@ -85,6 +85,11 @@ AddTest(
   SOURCES sph_bessel_rec_test.cpp ../sph_bessel_rec_d1.cpp ../sph_bessel_rec_d2.cpp ../memory_recorder.cpp ../global_variable.cpp
 )
 AddTest(
+  TARGET MODULE_BASE_sph_bessel_workspace
+  LIBS parameter
+  SOURCES sph_bessel_workspace_test.cpp ../sph_bessel_rec_d2.cpp ../memory_recorder.cpp ../global_variable.cpp
+)
+AddTest(
   TARGET MODULE_BASE_ylmreal
   LIBS parameter  base device
   SOURCES math_ylmreal_test.cpp ../libm/branred.cpp ../libm/sincos.cpp

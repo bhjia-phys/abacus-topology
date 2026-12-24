@@ -14,6 +14,7 @@
 #include "source_lcao/module_ri/exx_abfs_ctor_orbs.h"
 #include "source_lcao/module_ri/exx_abfs_io.h"
 #include "source_lcao/module_ri/conv_coulomb_pot_k.h"
+#include "source_base/sph_bessel_recursive.h"
 #include "source_base/tool_quit.h"
 #include "source_base/tool_title.h"
 #include "source_base/timer.h"
@@ -65,6 +66,21 @@ inline void trim_malloc_cache()
 #if defined(__GLIBC__)
 	malloc_trim(0);
 #endif
+}
+
+inline void release_bessel_workspace(const int rank)
+{
+    // The radial interpolation tables now own the integrals used by EXX.
+    // Retain the Bessel objects for existing consumers, but release their cache.
+    std::size_t workspace_bytes = 0;
+    for (ModuleBase::Sph_Bessel_Recursive::D2& table : ModuleBase::Sph_Bessel_Recursive_Pool::D2::sb_pool)
+    {
+        workspace_bytes += table.release_workspace();
+    }
+    if (rank == 0 && workspace_bytes > 0)
+    {
+        std::cout << " Bessel table workspace released (bytes): " << workspace_bytes << std::endl;
+    }
 }
 
 inline double default_spencer_rcut(const UnitCell& ucell, const K_Vectors& kv)
@@ -1233,6 +1249,8 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 				}
 			}
 
+	ExxLriDetail::release_bessel_workspace(this->runtime.rank);
+
 	ModuleBase::timer::tick("Exx_LRI", "init");
 }
 
@@ -1335,6 +1353,8 @@ void Exx_LRI<Tdata>::init(const MPI_Comm &mpi_comm_in,
 																			this->abfs_old_to_new_per_type);
 				}
 			}
+
+	ExxLriDetail::release_bessel_workspace(this->runtime.rank);
 
 	ModuleBase::timer::end("Exx_LRI", "init");
 }
@@ -1462,6 +1482,8 @@ void Exx_LRI<Tdata>::init_spencer(
         {},
         sharing);
 
+    ExxLriDetail::release_bessel_workspace(this->runtime.rank);
+
 	ModuleBase::timer::end("Exx_LRI", "init_spencer");
 }
 
@@ -1528,6 +1550,8 @@ void Exx_LRI<Tdata>::init_spencer(const MPI_Comm& mpi_comm_in,
         center2_settings->second.first,
         {},
         sharing);
+
+    ExxLriDetail::release_bessel_workspace(this->runtime.rank);
 
     ModuleBase::timer::tick("Exx_LRI", "init_spencer");
 }
@@ -1858,6 +1882,12 @@ void Exx_LRI<Tdata>::cal_exx_ions(const UnitCell& ucell,
 			std::array<std::array<std::map<TA,std::map<TAC,RI::Tensor<Tdata>>>,3>,3> dCRs = LRI_CV_Tools::cal_dMRs(ucell,dCs_order);
 			this->exx_lri.set_dCRs(std::move(dCRs), this->info.C_grad_R_threshold);
 		}
+	}
+	// Electronic, force and stress contractions use LibRI's distributed tensors.
+	// The original integral lookup caches are no longer needed for this ionic step.
+	for (std::pair<const Conv_Coulomb_Pot_K::Coulomb_Method, Exx_Obj<Tdata>>& object : this->exx_objs)
+	{
+		object.second.cv.clear_cache();
 	}
 	ModuleBase::timer::end("Exx_LRI", "cal_exx_ions");
 }

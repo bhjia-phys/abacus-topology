@@ -97,16 +97,22 @@ void LRI_CV<Tdata>::set_index_abfs(
 }
 
 template<typename Tdata>
+void LRI_CV<Tdata>::clear_cache()
+{
+	this->Vws.clear();
+	this->Cws.clear();
+	this->dVws.clear();
+	this->dCws.clear();
+}
+
+template<typename Tdata>
 void LRI_CV<Tdata>::clear_working_memory()
 {
 	// Release heavy radial tables, cached real-space pair blocks, and copied
 	// orbital containers while preserving index_abfs/index_lcaos and Rcut metadata.
 	this->m_abfs_abfs.clear();
 	this->m_abfslcaos_lcaos.clear();
-	this->Vws.clear();
-	this->Cws.clear();
-	this->dVws.clear();
-	this->dCws.clear();
+	this->clear_cache();
 	this->lcaos.clear();
 	this->lcaos.shrink_to_fit();
 	this->abfs.clear();

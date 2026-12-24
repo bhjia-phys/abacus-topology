@@ -11,6 +11,16 @@ AddTest(
   LIBS base device parameter
   SOURCES ri_cv_io_test.cpp
 )
+if(ENABLE_LCAO)
+  AddTest(
+    TARGET MODULE_RI_lri_cv_test
+    LIBS base parameter device
+    SOURCES lri_cv_cache_test.cpp
+            ../../../source_basis/module_ao/orb_atomic_lm.cpp
+  )
+  target_compile_options(MODULE_RI_lri_cv_test PRIVATE -ffunction-sections -fdata-sections)
+  target_link_options(MODULE_RI_lri_cv_test PRIVATE -Wl,--gc-sections)
+endif()
 add_executable(MODULE_RI_ewald_tail_utils_test ewald_tail_utils_test.cpp)
 install(TARGETS MODULE_RI_ewald_tail_utils_test DESTINATION ${CMAKE_BINARY_DIR}/tests)
 add_test(
