@@ -7,14 +7,18 @@
 #define RPA_LRI_HPP
 #include "hartree_reference.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <cstdio>
+#include <exception>
 #include <fstream>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -794,6 +798,50 @@ inline double real_as_double(const Value& value)
 inline double real_as_double(const std::complex<double>& value)
 {
     return value.real();
+}
+
+inline void accumulate_scaled_tensor(std::complex<double>* dst,
+                                     const double* src,
+                                     const std::size_t n,
+                                     const double cos_a,
+                                     const double sin_a)
+{
+    double* dst_d = reinterpret_cast<double*>(dst);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double v = src[i];
+        dst_d[2 * i] += v * cos_a;
+        dst_d[2 * i + 1] += v * sin_a;
+    }
+}
+
+inline void accumulate_scaled_tensor(std::complex<double>* dst,
+                                     const float* src,
+                                     const std::size_t n,
+                                     const double cos_a,
+                                     const double sin_a)
+{
+    double* dst_d = reinterpret_cast<double*>(dst);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double v = static_cast<double>(src[i]);
+        dst_d[2 * i] += v * cos_a;
+        dst_d[2 * i + 1] += v * sin_a;
+    }
+}
+
+inline void accumulate_scaled_tensor(std::complex<double>* dst,
+                                     const std::complex<double>* src,
+                                     const std::size_t n,
+                                     const double cos_a,
+                                     const double sin_a)
+{
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double sr = src[i].real();
+        const double si = src[i].imag();
+        dst[i] += std::complex<double>(sr * cos_a - si * sin_a, sr * sin_a + si * cos_a);
+    }
 }
 
 inline bool debug_dump_ewald_split_enabled()
@@ -3542,118 +3590,126 @@ void RPA_LRI<T, Tdata>::out_coulomb_range_v1(const UnitCell& ucell,
     ModuleBase::TITLE("DFT_RPA_interface", "out_coulomb_k_v1");
     ModuleBase::timer::tick("RPA_LRI", "out_coulomb_k_v1");
 
-    const auto basis_method = this->select_coulomb_basis_method_(exx_lri);
     const auto atom_naux = this->collect_atom_naux_(ucell, exx_lri);
     const int all_mu = RpaLriDetail::sum_int_vector(atom_naux);
     const std::size_t natoms = static_cast<std::size_t>(ucell.nat);
 
-    struct V1Block
+    if (first >= end)
+    {
+        ModuleBase::timer::tick("RPA_LRI", "out_coulomb_k_v1");
+        return;
+    }
+
+    struct PairRBlock
+    {
+        ModuleBase::Vector3<double> R_cart;
+        const RI::Tensor<Tdata>* tensor = nullptr;
+    };
+
+    struct V1PairSpec
     {
         int pair_index = 0;
         int I = 0;
         int J = 0;
+        std::size_t nvalues = 0;
         std::int64_t offset = 0;
-        RI::Tensor<std::complex<double>> tensor;
+        std::vector<PairRBlock> r_blocks;
     };
 
-    for (int ik = first; ik != end; ++ik)
+    // Group valid upper-triangular (I, J) blocks and precompute Cartesian R once
+    // across all q-points so inner q-loops perform zero map lookups or tensor allocations.
+    std::vector<V1PairSpec> pair_specs;
+    for (const auto& Ip: Vs)
     {
-        std::vector<V1Block> blocks;
-        for (auto& Ip: Vs)
+        const int I = static_cast<int>(Ip.first);
+        const int mu_num = atom_naux[static_cast<std::size_t>(I)];
+        std::map<int, std::vector<PairRBlock>> by_J;
+        for (const auto& JPp: Ip.second)
         {
-            const int I = static_cast<int>(Ip.first);
-            const int mu_num = exx_lri->exx_objs.at(basis_method).cv.get_index_abfs_size(ucell.iat2it[I]);
-            std::map<size_t, RI::Tensor<std::complex<double>>> Vq_k_IJ;
-            for (auto& JPp: Ip.second)
+            const int J = static_cast<int>(JPp.first.first);
+            if (J < I)
             {
-                const int J = static_cast<int>(JPp.first.first);
-                if (J < I)
-                {
-                    continue;
-                }
-                if (!RpaLriDetail::has_valid_matrix_shape(JPp.second))
-                {
-                    continue;
-                }
-                RI::Tensor<std::complex<double>> tmp_VR = RI::Global_Func::convert<std::complex<double>>(JPp.second);
-                const auto R = JPp.first.second;
-                const double arg = (p_kv->kvec_c[ik] * (RI_Util::array3_to_Vector3(R) * ucell.latvec))
-                    * ModuleBase::TWO_PI;
-                const std::complex<double> kphase = std::complex<double>(std::cos(arg), std::sin(arg));
-                if (Vq_k_IJ[J].empty())
-                {
-                    Vq_k_IJ[J] = RI::Tensor<std::complex<double>>({tmp_VR.shape[0], tmp_VR.shape[1]});
-                }
-                Vq_k_IJ[J] = Vq_k_IJ[J] + tmp_VR * kphase;
+                continue;
             }
-            for (auto& vq_Jp: Vq_k_IJ)
+            if (!RpaLriDetail::has_valid_matrix_shape(JPp.second))
             {
-                const int J = static_cast<int>(vq_Jp.first);
-                auto& vq_J = vq_Jp.second;
-                const int nu_num = exx_lri->exx_objs.at(basis_method).cv.get_index_abfs_size(ucell.iat2it[J]);
-                if (static_cast<int>(vq_J.shape[0]) != mu_num || static_cast<int>(vq_J.shape[1]) != nu_num)
-                {
-                    throw std::runtime_error("LibRPA v1 Coulomb output encountered an inconsistent tensor shape.");
-                }
-                V1Block block;
-                block.pair_index = static_cast<int>(RpaLriDetail::coulomb_atom_pair_index(
-                    static_cast<std::size_t>(I), static_cast<std::size_t>(J), natoms));
-                block.I = I;
-                block.J = J;
-                block.tensor = std::move(vq_J);
-                blocks.push_back(std::move(block));
+                continue;
             }
-        }
-
-        std::sort(blocks.begin(), blocks.end(), [](const V1Block& lhs, const V1Block& rhs) {
-            return lhs.pair_index < rhs.pair_index;
-        });
-        if (blocks.empty())
-        {
-            continue;
-        }
-        for (std::size_t ib = 1; ib < blocks.size(); ++ib)
-        {
-            if (blocks[ib - 1].pair_index == blocks[ib].pair_index)
+            const int nu_num = atom_naux[static_cast<std::size_t>(J)];
+            if (static_cast<int>(JPp.second.shape[0]) != mu_num
+                || static_cast<int>(JPp.second.shape[1]) != nu_num)
             {
-                throw std::runtime_error("LibRPA v1 Coulomb output found duplicate atom-pair blocks on one MPI rank.");
+                throw std::runtime_error("LibRPA v1 Coulomb output encountered an inconsistent tensor shape.");
             }
+            const auto& R = JPp.first.second;
+            by_J[J].push_back({RI_Util::array3_to_Vector3(R) * ucell.latvec, &JPp.second});
         }
-
-        const std::int64_t nblocks = static_cast<std::int64_t>(blocks.size());
-        const std::int64_t header_size = static_cast<std::int64_t>(6 * sizeof(std::int32_t))
-            + static_cast<std::int64_t>(ucell.nat * sizeof(std::int32_t))
-            + nblocks * static_cast<std::int64_t>(sizeof(std::int32_t) + sizeof(std::int64_t));
-        std::int64_t offset = header_size;
-        for (auto& block: blocks)
+        for (auto& kv_J: by_J)
         {
-            block.offset = offset;
-            const unsigned long long values = RpaLriDetail::checked_mul_u64(
-                static_cast<unsigned long long>(atom_naux[static_cast<std::size_t>(block.I)]),
-                static_cast<unsigned long long>(atom_naux[static_cast<std::size_t>(block.J)]),
-                "LibRPA v1 Coulomb block size");
-            const unsigned long long bytes = RpaLriDetail::checked_mul_u64(
-                values,
-                static_cast<unsigned long long>(sizeof(std::complex<double>)),
-                "LibRPA v1 Coulomb block size");
-            offset += RpaLriDetail::checked_i64_from_u64(bytes, "LibRPA v1 Coulomb block size");
+            const int J = kv_J.first;
+            const std::size_t nvalues = static_cast<std::size_t>(mu_num)
+                * static_cast<std::size_t>(atom_naux[static_cast<std::size_t>(J)]);
+            if (nvalues == 0)
+            {
+                throw std::runtime_error("LibRPA v1 Coulomb output encountered an empty tensor payload.");
+            }
+            V1PairSpec spec;
+            spec.pair_index = static_cast<int>(RpaLriDetail::coulomb_atom_pair_index(
+                static_cast<std::size_t>(I), static_cast<std::size_t>(J), natoms));
+            spec.I = I;
+            spec.J = J;
+            spec.nvalues = nvalues;
+            spec.r_blocks = std::move(kv_J.second);
+            pair_specs.push_back(std::move(spec));
         }
+    }
 
-        std::stringstream ss;
-        ss << filename << ik + 1 << "_rank" << this->runtime.rank << ".dat";
-        const std::string out_name = this->runtime.input.rpa_outdir + ss.str();
-        std::ofstream ofs(out_name.c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!ofs.good())
+    if (pair_specs.empty())
+    {
+        ModuleBase::timer::tick("RPA_LRI", "out_coulomb_k_v1");
+        return;
+    }
+
+    std::sort(pair_specs.begin(), pair_specs.end(), [](const V1PairSpec& lhs, const V1PairSpec& rhs) {
+        return lhs.pair_index < rhs.pair_index;
+    });
+    for (std::size_t ib = 1; ib < pair_specs.size(); ++ib)
+    {
+        if (pair_specs[ib - 1].pair_index == pair_specs[ib].pair_index)
         {
-            throw std::runtime_error("Failed to open " + out_name);
+            throw std::runtime_error("LibRPA v1 Coulomb output found duplicate atom-pair blocks on one MPI rank.");
         }
+    }
 
-        const std::int32_t marker = RpaLriDetail::LIBRPA_COULOMB_V1_MARKER;
+    const std::int64_t nblocks = static_cast<std::int64_t>(pair_specs.size());
+    const std::int64_t header_size = static_cast<std::int64_t>(6 * sizeof(std::int32_t))
+        + static_cast<std::int64_t>(ucell.nat * sizeof(std::int32_t))
+        + nblocks * static_cast<std::int64_t>(sizeof(std::int32_t) + sizeof(std::int64_t));
+    std::int64_t offset = header_size;
+    std::size_t max_nvalues = 0;
+    for (auto& spec: pair_specs)
+    {
+        spec.offset = offset;
+        max_nvalues = std::max(max_nvalues, spec.nvalues);
+        const unsigned long long values = RpaLriDetail::checked_mul_u64(
+            static_cast<unsigned long long>(atom_naux[static_cast<std::size_t>(spec.I)]),
+            static_cast<unsigned long long>(atom_naux[static_cast<std::size_t>(spec.J)]),
+            "LibRPA v1 Coulomb block size");
+        const unsigned long long bytes = RpaLriDetail::checked_mul_u64(
+            values,
+            static_cast<unsigned long long>(sizeof(std::complex<double>)),
+            "LibRPA v1 Coulomb block size");
+        offset += RpaLriDetail::checked_i64_from_u64(bytes, "LibRPA v1 Coulomb block size");
+    }
+
+    const std::int32_t marker = RpaLriDetail::LIBRPA_COULOMB_V1_MARKER;
+    const std::int32_t naux = all_mu;
+    const std::int32_t value_flag = RpaLriDetail::LIBRPA_COULOMB_V1_COMPLEX_FLAG;
+    const std::int32_t natom = ucell.nat;
+    const std::int32_t nblock_i32 = static_cast<std::int32_t>(nblocks);
+
+    auto write_header = [&](std::ofstream& ofs, const int ik, const std::string& out_name) {
         const std::int32_t iq = ik + 1;
-        const std::int32_t naux = all_mu;
-        const std::int32_t value_flag = RpaLriDetail::LIBRPA_COULOMB_V1_COMPLEX_FLAG;
-        const std::int32_t natom = ucell.nat;
-        const std::int32_t nblock_i32 = static_cast<std::int32_t>(nblocks);
         RpaLriDetail::write_scalar(ofs, marker, out_name);
         RpaLriDetail::write_scalar(ofs, iq, out_name);
         RpaLriDetail::write_scalar(ofs, naux, out_name);
@@ -3665,26 +3721,129 @@ void RPA_LRI<T, Tdata>::out_coulomb_range_v1(const UnitCell& ucell,
             const std::int32_t atom_aux_i32 = atom_aux;
             RpaLriDetail::write_scalar(ofs, atom_aux_i32, out_name);
         }
-        for (const auto& block: blocks)
+        for (const auto& spec: pair_specs)
         {
-            const std::int32_t pair_index = block.pair_index;
+            const std::int32_t pair_index = spec.pair_index;
             RpaLriDetail::write_scalar(ofs, pair_index, out_name);
-            RpaLriDetail::write_scalar(ofs, block.offset, out_name);
+            RpaLriDetail::write_scalar(ofs, spec.offset, out_name);
         }
-        for (const auto& block: blocks)
+    };
+
+    auto accumulate_block = [&](const V1PairSpec& spec,
+                                const ModuleBase::Vector3<double>& kvec,
+                                std::complex<double>* dst) {
+        std::fill_n(dst, spec.nvalues, std::complex<double>(0.0, 0.0));
+        for (const auto& rb: spec.r_blocks)
         {
-            const std::size_t nvalues = block.tensor.get_shape_all();
-            if (nvalues == 0)
+            const double arg = (kvec * rb.R_cart) * ModuleBase::TWO_PI;
+            const double cos_a = std::cos(arg);
+            const double sin_a = std::sin(arg);
+            RpaLriDetail::accumulate_scaled_tensor(dst, rb.tensor->ptr(), spec.nvalues, cos_a, sin_a);
+        }
+    };
+
+    if (end - first > 1)
+    {
+        std::atomic<bool> has_error{false};
+        std::exception_ptr first_exc = nullptr;
+#ifdef _OPENMP
+#pragma omp parallel
+#endif
+        {
+            // One reusable complex buffer per OpenMP thread (zero inner-loop heap allocations).
+            std::vector<std::complex<double>> block_buf(max_nvalues);
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic)
+#endif
+            for (int ik = first; ik < end; ++ik)
             {
-                throw std::runtime_error("LibRPA v1 Coulomb output encountered an empty tensor payload.");
+                if (has_error.load(std::memory_order_relaxed))
+                {
+                    continue;
+                }
+                try
+                {
+                    const ModuleBase::Vector3<double>& kvec = p_kv->kvec_c[ik];
+                    std::stringstream ss;
+                    ss << filename << ik + 1 << "_rank" << this->runtime.rank << ".dat";
+                    const std::string out_name = this->runtime.input.rpa_outdir + ss.str();
+                    std::ofstream ofs(out_name.c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
+                    if (!ofs.good())
+                    {
+                        throw std::runtime_error("Failed to open " + out_name);
+                    }
+                    write_header(ofs, ik, out_name);
+                    for (const auto& spec: pair_specs)
+                    {
+                        accumulate_block(spec, kvec, block_buf.data());
+                        RpaLriDetail::checked_write(
+                            ofs,
+                            block_buf.data(),
+                            spec.nvalues * sizeof(std::complex<double>),
+                            out_name);
+                    }
+                    ofs.close();
+                    if (!ofs.good())
+                    {
+                        throw std::runtime_error("Failed to close " + out_name);
+                    }
+                }
+                catch (...)
+                {
+#ifdef _OPENMP
+#pragma omp critical(RPA_LRI_out_coulomb_range_v1_exc)
+#endif
+                    {
+                        if (!first_exc)
+                        {
+                            first_exc = std::current_exception();
+                        }
+                        has_error.store(true, std::memory_order_relaxed);
+                    }
+                }
             }
+        }
+        if (first_exc)
+        {
+            std::rethrow_exception(first_exc);
+        }
+    }
+    else
+    {
+        const int ik = first;
+        const ModuleBase::Vector3<double>& kvec = p_kv->kvec_c[ik];
+        std::vector<std::vector<std::complex<double>>> payloads(pair_specs.size());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) if (pair_specs.size() > 1)
+#endif
+        for (std::size_t ib = 0; ib < pair_specs.size(); ++ib)
+        {
+            payloads[ib].resize(pair_specs[ib].nvalues);
+            accumulate_block(pair_specs[ib], kvec, payloads[ib].data());
+        }
+
+        std::stringstream ss;
+        ss << filename << ik + 1 << "_rank" << this->runtime.rank << ".dat";
+        const std::string out_name = this->runtime.input.rpa_outdir + ss.str();
+        std::ofstream ofs(out_name.c_str(), std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!ofs.good())
+        {
+            throw std::runtime_error("Failed to open " + out_name);
+        }
+        write_header(ofs, ik, out_name);
+        for (std::size_t ib = 0; ib < pair_specs.size(); ++ib)
+        {
             RpaLriDetail::checked_write(
                 ofs,
-                block.tensor.ptr(),
-                nvalues * sizeof(std::complex<double>),
+                payloads[ib].data(),
+                pair_specs[ib].nvalues * sizeof(std::complex<double>),
                 out_name);
         }
         ofs.close();
+        if (!ofs.good())
+        {
+            throw std::runtime_error("Failed to close " + out_name);
+        }
     }
 
     ModuleBase::timer::tick("RPA_LRI", "out_coulomb_k_v1");

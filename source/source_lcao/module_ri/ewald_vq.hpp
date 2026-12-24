@@ -51,6 +51,219 @@ inline RI::Tensor<std::complex<double>> tensor_adjoint(const RI::Tensor<std::com
 {
     return tensor.dagger();
 }
+
+inline void axpy_phase_to_complex(RI::Tensor<std::complex<double>>& dst,
+                                  const RI::Tensor<double>& src,
+                                  const double cos_a,
+                                  const double sin_a)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<std::complex<double>>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const double* s = src.ptr();
+    double* d = reinterpret_cast<double*>(dst.ptr());
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double v = s[i];
+        d[2 * i] += v * cos_a;
+        d[2 * i + 1] += v * sin_a;
+    }
+}
+
+inline void axpy_phase_to_complex(RI::Tensor<std::complex<double>>& dst,
+                                  const RI::Tensor<float>& src,
+                                  const double cos_a,
+                                  const double sin_a)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<std::complex<double>>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const float* s = src.ptr();
+    double* d = reinterpret_cast<double*>(dst.ptr());
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double v = static_cast<double>(s[i]);
+        d[2 * i] += v * cos_a;
+        d[2 * i + 1] += v * sin_a;
+    }
+}
+
+inline void axpy_phase_to_complex(RI::Tensor<std::complex<double>>& dst,
+                                  const RI::Tensor<std::complex<double>>& src,
+                                  const double cos_a,
+                                  const double sin_a)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<std::complex<double>>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const std::complex<double>* s = src.ptr();
+    std::complex<double>* d = dst.ptr();
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double sr = s[i].real();
+        const double si = s[i].imag();
+        d[i] += std::complex<double>(sr * cos_a - si * sin_a, sr * sin_a + si * cos_a);
+    }
+}
+
+inline void axpy_phase_to_complex(RI::Tensor<std::complex<double>>& dst,
+                                  const RI::Tensor<std::complex<float>>& src,
+                                  const double cos_a,
+                                  const double sin_a)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<std::complex<double>>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const std::complex<float>* s = src.ptr();
+    std::complex<double>* d = dst.ptr();
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double sr = static_cast<double>(s[i].real());
+        const double si = static_cast<double>(s[i].imag());
+        d[i] += std::complex<double>(sr * cos_a - si * sin_a, sr * sin_a + si * cos_a);
+    }
+}
+
+template <typename TinElem, std::size_t N>
+inline void axpy_phase_to_complex(std::array<RI::Tensor<std::complex<double>>, N>& dst,
+                                  const std::array<RI::Tensor<TinElem>, N>& src,
+                                  const double cos_a,
+                                  const double sin_a)
+{
+    for (std::size_t idx = 0; idx < N; ++idx)
+    {
+        axpy_phase_to_complex(dst[idx], src[idx], cos_a, sin_a);
+    }
+}
+
+inline void axpy_complex_phase_to_out(RI::Tensor<double>& dst,
+                                      const RI::Tensor<std::complex<double>>& src,
+                                      const double frac_re,
+                                      const double frac_im)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<double>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const std::complex<double>* s = src.ptr();
+    double* d = dst.ptr();
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        d[i] += frac_re * s[i].real() - frac_im * s[i].imag();
+    }
+}
+
+inline void axpy_complex_phase_to_out(RI::Tensor<float>& dst,
+                                      const RI::Tensor<std::complex<double>>& src,
+                                      const double frac_re,
+                                      const double frac_im)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<float>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const std::complex<double>* s = src.ptr();
+    float* d = dst.ptr();
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        d[i] += static_cast<float>(frac_re * s[i].real() - frac_im * s[i].imag());
+    }
+}
+
+inline void axpy_complex_phase_to_out(RI::Tensor<std::complex<double>>& dst,
+                                      const RI::Tensor<std::complex<double>>& src,
+                                      const double frac_re,
+                                      const double frac_im)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<std::complex<double>>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const std::complex<double>* s = src.ptr();
+    std::complex<double>* d = dst.ptr();
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double sr = s[i].real();
+        const double si = s[i].imag();
+        d[i] += std::complex<double>(frac_re * sr - frac_im * si, frac_re * si + frac_im * sr);
+    }
+}
+
+inline void axpy_complex_phase_to_out(RI::Tensor<std::complex<float>>& dst,
+                                      const RI::Tensor<std::complex<double>>& src,
+                                      const double frac_re,
+                                      const double frac_im)
+{
+    if (src.empty())
+    {
+        return;
+    }
+    if (dst.empty())
+    {
+        dst = RI::Tensor<std::complex<float>>(src.shape);
+    }
+    const std::size_t n = src.get_shape_all();
+    const std::complex<double>* s = src.ptr();
+    std::complex<float>* d = dst.ptr();
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const double sr = s[i].real();
+        const double si = s[i].imag();
+        d[i] += std::complex<float>(static_cast<float>(frac_re * sr - frac_im * si),
+                                    static_cast<float>(frac_re * si + frac_im * sr));
+    }
+}
+
+template <typename ToutElem, std::size_t N>
+inline void axpy_complex_phase_to_out(std::array<RI::Tensor<ToutElem>, N>& dst,
+                                      const std::array<RI::Tensor<std::complex<double>>, N>& src,
+                                      const double frac_re,
+                                      const double frac_im)
+{
+    for (std::size_t idx = 0; idx < N; ++idx)
+    {
+        axpy_complex_phase_to_out(dst[idx], src[idx], frac_re, frac_im);
+    }
+}
 } // namespace EwaldVqDetail
 
 #include "direct_2d_coulomb_ewald.hpp"
@@ -1053,91 +1266,108 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq_minus_gauss(const UnitCell& ucell,
     ModuleBase::TITLE("Ewald_Vq", "set_Vq_dVq_minus_gauss");
     ModuleBase::timer::start("Ewald_Vq", "set_Vq_dVq_minus_gauss");
 
-    using namespace RI::Array_Operator;
-    using Tin_convert = typename LRI_CV_Tools::TinType<Tout>::type;
     std::map<TA, std::map<TAK, Tout>> datas;
 
-    // auto start = std::chrono::system_clock::now();
-
-#pragma omp parallel
+    struct RTerm
     {
-        std::map<TA, std::map<TAK, Tout>> local_datas;
+        ModuleBase::Vector3<double> R_cart;
+        const Tin* block = nullptr;
+    };
+    struct PairRTerms
+    {
+        TA iat0 = 0;
+        TA iat1 = 0;
+        std::vector<RTerm> terms;
+    };
 
-#pragma omp for schedule(dynamic) nowait
-        for (size_t ik = 0; ik != this->nks0; ++ik)
+    const bool adaptive_range = EwaldVqDetail::uses_adaptive_realspace_range(this->tail_mode);
+    std::vector<PairRTerms> pair_list;
+    for (size_t i0 = 0; i0 < list_A0.size(); ++i0)
+    {
+        const TA iat0 = list_A0[i0];
+        const auto atom_blocks = Vs_dVs_minus_gauss.find(iat0);
+        if (atom_blocks == Vs_dVs_minus_gauss.end())
         {
-            for (size_t i0 = 0; i0 < list_A0.size(); ++i0)
+            continue;
+        }
+        const int it0 = ucell.iat2it[iat0];
+        const int ia0 = ucell.iat2ia[iat0];
+        const ModuleBase::Vector3<double>& tau0 = ucell.atoms[it0].tau[ia0];
+
+        std::map<TA, std::vector<RTerm>> by_iat1;
+        for (size_t i1 = 0; i1 < list_A1.size(); ++i1)
+        {
+            const auto block = atom_blocks->second.find(list_A1[i1]);
+            if (block == atom_blocks->second.end() || !LRI_CV_Tools::exist(block->second))
             {
-                for (size_t i1 = 0; i1 < list_A1.size(); ++i1)
+                continue;
+            }
+            const TA iat1 = list_A1[i1].first;
+            const int it1 = ucell.iat2it[iat1];
+            const int ia1 = ucell.iat2ia[iat1];
+            const TC& cell1 = list_A1[i1].second;
+            const ModuleBase::Vector3<double> R_cart = RI_Util::array3_to_Vector3(cell1) * ucell.latvec;
+
+            if (!adaptive_range)
+            {
+                const ModuleBase::Vector3<double>& tau1 = ucell.atoms[it1].tau[ia1];
+                const ModuleBase::Vector3<double> R_delta = -tau0 + tau1 + R_cart;
+                const double Rcut = std::min(this->get_Rcut_max(it0, it1), this->get_Rcut_max(it1, it0));
+                if (!(R_delta.norm() * ucell.lat0 < Rcut))
                 {
-                    const TA iat0 = list_A0[i0];
-                    const int it0 = ucell.iat2it[iat0];
-                    const int ia0 = ucell.iat2ia[iat0];
-                    const TA iat1 = list_A1[i1].first;
-                    const int it1 = ucell.iat2it[iat1];
-                    const int ia1 = ucell.iat2ia[iat1];
-                    const TC& cell1 = list_A1[i1].second;
-
-                    const ModuleBase::Vector3<double> tau0 = ucell.atoms[it0].tau[ia0];
-                    const ModuleBase::Vector3<double> tau1 = ucell.atoms[it1].tau[ia1];
-                    const ModuleBase::Vector3<double> R_delta
-                        = -tau0 + tau1 + (RI_Util::array3_to_Vector3(cell1) * ucell.latvec);
-                    const auto atom_blocks = Vs_dVs_minus_gauss.find(iat0);
-                    if (atom_blocks == Vs_dVs_minus_gauss.end()) continue;
-                    const auto block = atom_blocks->second.find(list_A1[i1]);
-                    if (block == atom_blocks->second.end()) continue;
-
-                    const double Rcut = std::min(this->get_Rcut_max(it0, it1),
-                                                 this->get_Rcut_max(it1, it0));
-                    if (EwaldVqDetail::uses_adaptive_realspace_range(this->tail_mode)
-                        || R_delta.norm() * ucell.lat0 < Rcut)
-                    {
-                        const std::complex<double> phase
-                            = std::exp(ModuleBase::TWO_PI * ModuleBase::IMAG_UNIT
-                                       * (this->kvec_c[ik] * (RI_Util::array3_to_Vector3(cell1) * ucell.latvec)));
-
-                        Tin block_value = block->second;
-                        Tout Vs_dVs_tmp = LRI_CV_Tools::mul2(
-                            phase,
-                            LRI_CV_Tools::convert<Tin_convert>(std::move(block_value)));
-
-                        const TAK index = std::make_pair(iat1, TK{static_cast<int>(ik)});
-                        if (!LRI_CV_Tools::exist(local_datas[iat0][index]))
-                            local_datas[iat0][index] = Vs_dVs_tmp;
-                        else
-                            local_datas[iat0][index] = local_datas.at(iat0).at(index) + Vs_dVs_tmp;
-                    }
+                    continue;
                 }
             }
+            by_iat1[iat1].push_back({R_cart, &block->second});
         }
 
-#pragma omp critical(Ewald_Vq_set_Vq_dVq_minus_gauss)
+        for (auto& kv_i1: by_iat1)
         {
-            for (auto it0 = local_datas.begin(); it0 != local_datas.end(); ++it0)
+            if (!kv_i1.second.empty())
             {
-                const TA& key0 = it0->first;
-                std::map<TAK, Tout>& map1 = it0->second;
-                for (auto it1 = map1.begin(); it1 != map1.end(); ++it1)
-                {
-                    const TAK& key1 = it1->first;
-                    Tout& value = it1->second;
+                pair_list.push_back({iat0, kv_i1.first, std::move(kv_i1.second)});
+            }
+        }
+    }
 
-                    if (!LRI_CV_Tools::exist(datas[key0][key1]))
-                        datas[key0][key1] = value;
-                    else
-                        datas[key0][key1] = datas.at(key0).at(key1) + value;
+    const std::size_t n_pairs = pair_list.size();
+    const std::size_t nk = static_cast<std::size_t>(this->nks0);
+    const std::size_t n_tasks = n_pairs * nk;
+    if (n_tasks > 0)
+    {
+        std::vector<Tout> results(n_tasks);
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+        for (std::size_t task = 0; task < n_tasks; ++task)
+        {
+            const std::size_t ipair = task / nk;
+            const std::size_t ik = task % nk;
+            const ModuleBase::Vector3<double>& kvec = this->kvec_c[ik];
+            Tout acc{};
+            for (const auto& term: pair_list[ipair].terms)
+            {
+                const double arg = ModuleBase::TWO_PI * (kvec * term.R_cart);
+                EwaldVqDetail::axpy_phase_to_complex(acc, *term.block, std::cos(arg), std::sin(arg));
+            }
+            results[task] = std::move(acc);
+        }
+
+        for (std::size_t ipair = 0; ipair < n_pairs; ++ipair)
+        {
+            auto& inner_map = datas[pair_list[ipair].iat0];
+            const TA iat1 = pair_list[ipair].iat1;
+            for (std::size_t ik = 0; ik < nk; ++ik)
+            {
+                Tout& val = results[ipair * nk + ik];
+                if (LRI_CV_Tools::exist(val))
+                {
+                    inner_map[std::make_pair(iat1, TK{static_cast<int>(ik)})] = std::move(val);
                 }
             }
         }
     }
 
-    // auto end = std::chrono::system_clock::now();
-    // auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end
-    // - start); std::cout << "set_Vq_dVq_minus_gauss Time: "
-    //           << double(duration.count()) *
-    //           std::chrono::microseconds::period::num
-    //                  / std::chrono::microseconds::period::den
-    //           << " s" << std::endl;
     ModuleBase::timer::end("Ewald_Vq", "set_Vq_dVq_minus_gauss");
     return datas;
 }
@@ -1260,6 +1490,7 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq(const UnitCell& ucell,
         = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vs_dVs_minus_gauss_in, atoms00, atoms01);
     std::map<TA, std::map<TAK, Tout>> Vq_dVq_minus_gauss_local
         = func_cal_Vq_dVq_minus_gauss(Vs_dVs_minus_gauss); // partial sum over local R blocks
+    Vs_dVs_minus_gauss.clear();
 
     // MPI: combine partial Fourier sums from different local R subsets onto the
     // target (I, J, k) distribution.
@@ -1275,11 +1506,13 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq(const UnitCell& ucell,
     }
     std::map<TA, std::map<TAK, Tout>> Vq_dVq_minus_gauss
         = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vq_dVq_minus_gauss_local, atoms10, atoms11);
+    Vq_dVq_minus_gauss_local.clear();
 
     // MPI: {ia0, {ia1, k}} to {ia0, ia1}
     std::map<TA, std::map<TAK, Tout>> Vq_dVq_gauss_out = func_cal_Vq_dVq_gauss(shift_for_mpi); //{ia0, {ia1, k}}
     std::map<TA, std::map<TAK, Tout>> Vq_dVq_gauss
         = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vq_dVq_gauss_out, atoms10, atoms11); //{ia0, ia1}
+    Vq_dVq_gauss_out.clear();
 
 #pragma omp parallel for collapse(2) schedule(dynamic)
     for (size_t i0 = 0; i0 < list_A0_pair_k.size(); ++i0)
@@ -1348,6 +1581,8 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq(const UnitCell& ucell,
                 Vq_dVq[list_A0_pair_k[i0]][re_index] = Vq_dVq_minus_gauss.at(list_A0_pair_k[i0]).at(re_index) + data;
         }
     }
+    Vq_dVq_minus_gauss.clear();
+    Vq_dVq_gauss.clear();
 
     ModuleBase::timer::end("Ewald_Vq", "set_Vq_dVq");
     return Vq_dVq;
@@ -1401,11 +1636,13 @@ auto Ewald_Vq<Tdata>::cal_Vs_split(const UnitCell& ucell,
     }
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_minus_gauss_comm
         = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vs_minus_gauss, atoms00, atoms01);
+    Vs_minus_gauss.clear();
     std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> Vq_short_local
         = this->cal_Vq_minus_gauss(ucell,
                                    this->list_A0_pair_R,
                                    this->list_A1_pair_R,
                                    Vs_minus_gauss_comm);
+    Vs_minus_gauss_comm.clear();
 
     std::set<TA> atoms10;
     std::set<TA> atoms11;
@@ -1418,12 +1655,14 @@ auto Ewald_Vq<Tdata>::cal_Vs_split(const UnitCell& ucell,
         atoms11.insert(JR.first);
     }
     auto Vq_short = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vq_short_local, atoms10, atoms11);
+    Vq_short_local.clear();
     auto Vq_long_out = this->cal_Vq_gauss(ucell,
                                           this->list_A0_k,
                                           this->list_A1_k,
                                           chi,
                                           shift_for_mpi);
     auto Vq_long_gauss = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vq_long_out, atoms10, atoms11);
+    Vq_long_out.clear();
     std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> Vq_long;
     using Tin_convert = typename LRI_CV_Tools::TinType<RI::Tensor<std::complex<double>>>::type;
 
@@ -1503,14 +1742,18 @@ auto Ewald_Vq<Tdata>::cal_Vs_split(const UnitCell& ucell,
         }
     }
 
+    Vq_long_gauss.clear();
+
     auto Vs_short = this->set_Vs_dVs<RI::Tensor<Tdata>>(ucell,
                                                         this->list_A0_pair_R_period,
                                                         this->list_A1_pair_R_period,
                                                         Vq_short);
+    Vq_short.clear();
     auto Vs_long = this->set_Vs_dVs<RI::Tensor<Tdata>>(ucell,
                                                        this->list_A0_pair_R_period,
                                                        this->list_A1_pair_R_period,
                                                        Vq_long);
+    Vq_long.clear();
 
     ModuleBase::timer::tick("Ewald_Vq", "cal_Vs_split");
     return {Vs_short, Vs_long};
@@ -1908,6 +2151,7 @@ auto Ewald_Vq<Tdata>::cal_long_range_Vs_gauss(const UnitCell& ucell, const doubl
     }
     std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> Vq_gauss
         = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vq_gauss_out, atoms10, atoms11);
+    Vq_gauss_out.clear();
 
     using Tin_convert = typename LRI_CV_Tools::TinType<RI::Tensor<std::complex<double>>>::type;
     std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> Vq_long_full;
@@ -1975,11 +2219,13 @@ auto Ewald_Vq<Tdata>::cal_long_range_Vs_gauss(const UnitCell& ucell, const doubl
             Vq_long_full[this->list_A0_pair_k[i0]][re_index] = std::move(data);
         }
     }
+    Vq_gauss.clear();
 
     auto Vs_long = this->set_Vs_dVs<RI::Tensor<Tdata>>(ucell,
                                                        this->list_A0_pair_R_period,
                                                        this->list_A1_pair_R_period,
                                                        Vq_long_full);
+    Vq_long_full.clear();
 
     ModuleBase::timer::tick("Ewald_Vq", "cal_long_range_Vs_gauss");
     return Vs_long;
@@ -2046,80 +2292,85 @@ auto Ewald_Vq<Tdata>::set_Vs_dVs(const UnitCell& ucell,
     ModuleBase::TITLE("Ewald_Vq", "set_Vs_dVs");
     ModuleBase::timer::start("Ewald_Vq", "set_Vs_dVs");
 
-    using namespace RI::Array_Operator;
-    using Tin_convert = typename LRI_CV_Tools::TinType<Tout>::type;
-
     const double cfrac = 1.0 / this->nks0;
     std::map<TA, std::map<TAC, Tout>> datas;
 
-    // Accumulate one (iat0, iat1, R) block at a time so OpenMP threads do
-    // not each retain a near-complete output map on dense k meshes.
-#pragma omp parallel for collapse(2) schedule(dynamic)
-    for (size_t i0 = 0; i0 < list_A0_pair_R.size(); ++i0)
+    // Pre-index Vq by (iat0, iat1) -> vector of (ik, block ptr) so the inner ik
+    // loop does zero map lookups and accumulates in-place with zero allocations.
+    struct KTerm
     {
-        for (size_t i1 = 0; i1 < list_A1_pair_R.size(); ++i1)
+        int ik = 0;
+        const Tin* block = nullptr;
+    };
+    std::map<std::pair<TA, TA>, std::vector<KTerm>> vq_by_pair;
+    for (const auto& kv0: Vq)
+    {
+        const TA iat0 = kv0.first;
+        for (const auto& kv1: kv0.second)
         {
-            const TA iat0 = list_A0_pair_R[i0];
-            const auto it_outer = Vq.find(iat0);
-            if (it_outer == Vq.end())
+            const TA iat1 = kv1.first.first;
+            const int ik = kv1.first.second[0];
+            if (ik < 0 || ik >= this->nks0 || !LRI_CV_Tools::exist(kv1.second))
             {
                 continue;
             }
+            vq_by_pair[{iat0, iat1}].push_back({ik, &kv1.second});
+        }
+    }
 
+    struct RTask
+    {
+        TA iat0 = 0;
+        std::size_t i1 = 0;
+        ModuleBase::Vector3<double> R_cart;
+        const std::vector<KTerm>* k_terms = nullptr;
+    };
+    std::vector<RTask> tasks;
+    tasks.reserve(list_A0_pair_R.size() * list_A1_pair_R.size());
+    for (size_t i0 = 0; i0 < list_A0_pair_R.size(); ++i0)
+    {
+        const TA iat0 = list_A0_pair_R[i0];
+        for (size_t i1 = 0; i1 < list_A1_pair_R.size(); ++i1)
+        {
             const TA iat1 = list_A1_pair_R[i1].first;
-            const TC& cell1 = list_A1_pair_R[i1].second;
-
-            bool has_value = false;
-            Tout data;
-
-            for (size_t ik = 0; ik != this->nks0; ++ik)
+            const auto it_pair = vq_by_pair.find({iat0, iat1});
+            if (it_pair == vq_by_pair.end() || it_pair->second.empty())
             {
-                const std::complex<double> frac
-                    = std::exp(-ModuleBase::TWO_PI * ModuleBase::IMAG_UNIT
-                               * (this->kvec_c[ik] * (RI_Util::array3_to_Vector3(cell1) * ucell.latvec)))
-                      * cfrac;
-
-                const TAK index = std::make_pair(iat1, std::array<int, 1>{static_cast<int>(ik)});
-
-                // check the Fourier transformed V(q)
-                // whether ccp_rmesh_times * Rcut >= rIJ
-                // skip some IJ pairs
-                const auto it_inner = it_outer->second.find(index);
-                if (it_inner == it_outer->second.end())
-                {
-                    continue;
-                }
-
-                if (LRI_CV_Tools::exist(it_inner->second))
-                {
-                    Tout Vq_tmp = LRI_CV_Tools::convert<Tin_convert>(LRI_CV_Tools::mul2(frac, it_inner->second));
-                    if (!has_value)
-                    {
-                        data = std::move(Vq_tmp);
-                        has_value = true;
-                    }
-                    else
-                    {
-                        data = data + Vq_tmp;
-                    }
-                }
+                continue;
             }
+            const TC& cell1 = list_A1_pair_R[i1].second;
+            tasks.push_back({iat0, i1, RI_Util::array3_to_Vector3(cell1) * ucell.latvec, &it_pair->second});
+        }
+    }
 
-            if (has_value)
+    if (!tasks.empty())
+    {
+        std::vector<Tout> results(tasks.size());
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
+        for (std::size_t itask = 0; itask < tasks.size(); ++itask)
+        {
+            const RTask& task = tasks[itask];
+            Tout data{};
+            for (const auto& kt: *task.k_terms)
             {
-#pragma omp critical(Ewald_Vq_set_Vs_dVs)
-                { datas[iat0][list_A1_pair_R[i1]] = std::move(data); }
+                const double arg = -ModuleBase::TWO_PI * (this->kvec_c[kt.ik] * task.R_cart);
+                const double frac_re = std::cos(arg) * cfrac;
+                const double frac_im = std::sin(arg) * cfrac;
+                EwaldVqDetail::axpy_complex_phase_to_out(data, *kt.block, frac_re, frac_im);
+            }
+            results[itask] = std::move(data);
+        }
+
+        for (std::size_t itask = 0; itask < tasks.size(); ++itask)
+        {
+            if (LRI_CV_Tools::exist(results[itask]))
+            {
+                datas[tasks[itask].iat0][list_A1_pair_R[tasks[itask].i1]] = std::move(results[itask]);
             }
         }
     }
-    // auto end = std::chrono::system_clock::now();
-    // auto duration
-    //     = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-    // std::cout << "set_Vs_dVs Time: "
-    //           << double(duration.count())
-    //                  * std::chrono::microseconds::period::num
-    //                  / std::chrono::microseconds::period::den
-    //           << " s" << std::endl;
 
     ModuleBase::timer::end("Ewald_Vq", "set_Vs_dVs");
     return datas;
