@@ -27,13 +27,19 @@ void Gaussian_Abfs::init(const UnitCell& ucell,
                          const int& Lmax,
                          const std::vector<ModuleBase::Vector3<double>>& kvec_c,
                          const ModuleBase::Matrix3& G,
-                         const double& lambda)
+                         const double& lambda,
+                         const int ewald_dimension)
 {
     ModuleBase::TITLE("Gaussian_Abfs", "init");
     ModuleBase::timer::start("Gaussian_Abfs", "init");
 
+    if (ewald_dimension != 2 && ewald_dimension != 3)
+    {
+        ModuleBase::WARNING_QUIT("Gaussian_Abfs::init", "ewald_dimension must be 2 or 3");
+    }
+
     this->kvec_c = kvec_c;
-    const int nks0 = kvec_c.size();
+    const size_t nks0 = kvec_c.size();
 
     this->lambda = lambda;
     this->tpiba = ucell.tpiba;
@@ -58,8 +64,33 @@ void Gaussian_Abfs::init(const UnitCell& ucell,
     Gvec[2].z = G.e33;
     this->gvecs_direct = Gvec;
 
-    this->n_cells.resize(nks0);
     this->n_supercells_2d.resize(nks0);
+    if (ewald_dimension == 2)
+    {
+        // 2D Ewald (get_lattice_sum_2d) reads only n_supercells_2d, kvec_c,
+        // gvecs_direct, lz_bohr, lat0, and omega; skip allocating the huge 3D
+        // (qGvecs, check_gamma, ylm) reciprocal-space tables.
+        this->n_cells.clear();
+        this->n_cells.shrink_to_fit();
+        this->qGvecs.clear();
+        this->qGvecs.shrink_to_fit();
+        this->check_gamma.clear();
+        this->check_gamma.shrink_to_fit();
+        this->ylm.clear();
+        this->ylm.shrink_to_fit();
+
+        for (size_t ik = 0; ik != nks0; ++ik)
+        {
+            const ModuleBase::Vector3<double>& qvec = this->kvec_c[ik];
+            const double Gmax = EwaldGaussianCutoff::reciprocal_radius(this->lambda, Lmax) + qvec.norm() * this->tpiba;
+            const std::vector<int> n_supercells = get_n_supercells(this->lat0, G, Gmax);
+            this->n_supercells_2d[ik] = {n_supercells[0], n_supercells[1]};
+        }
+        ModuleBase::timer::end("Gaussian_Abfs", "init");
+        return;
+    }
+
+    this->n_cells.resize(nks0);
     this->qGvecs.resize(nks0);
     this->check_gamma.resize(nks0);
     this->ylm.resize(nks0);
@@ -68,7 +99,7 @@ void Gaussian_Abfs::init(const UnitCell& ucell,
 #pragma omp parallel for schedule(dynamic)
     for (size_t ik = 0; ik != nks0; ++ik)
     {
-        ModuleBase::Vector3<double> qvec = this->kvec_c[ik];
+        const ModuleBase::Vector3<double> qvec = this->kvec_c[ik];
         const double Gmax = EwaldGaussianCutoff::reciprocal_radius(this->lambda, Lmax) + qvec.norm() * this->tpiba;
         std::vector<int> n_supercells = get_n_supercells(this->lat0, G, Gmax);
         int total_cells = std::accumulate(n_supercells.begin(), n_supercells.end(), 1, [](int a, int b) {
@@ -86,22 +117,16 @@ void Gaussian_Abfs::init(const UnitCell& ucell,
                 = -(qvec + Gvec[0] * static_cast<double>(G0) + Gvec[1] * static_cast<double>(G1)
                     + Gvec[2] * static_cast<double>(G2));
             qGvec_ik[idx] = qGvec;
-            if (G0 == 0 && G1 == 0 && G2 == 0)
-                check_gamma_ik[idx] = true;
-            else
-                check_gamma_ik[idx] = false;
+            check_gamma_ik[idx] = (G0 == 0 && G1 == 0 && G2 == 0);
         }
         ModuleBase::matrix ylm_ik(total_lm, total_cells);
         ModuleBase::YlmReal::Ylm_Real(total_lm, total_cells, qGvec_ik.data(), ylm_ik);
 
-#pragma omp critical(Gaussian_Abfs_init)
-        {
-            this->n_cells[ik] = total_cells;
-            this->n_supercells_2d[ik] = {n_supercells[0], n_supercells[1]};
-            this->qGvecs[ik] = qGvec_ik;
-            this->check_gamma[ik] = check_gamma_ik;
-            this->ylm[ik] = ylm_ik;
-        }
+        this->n_cells[ik] = total_cells;
+        this->n_supercells_2d[ik] = {n_supercells[0], n_supercells[1]};
+        this->qGvecs[ik] = std::move(qGvec_ik);
+        this->check_gamma[ik] = std::move(check_gamma_ik);
+        this->ylm[ik] = std::move(ylm_ik);
     }
 
     ModuleBase::timer::end("Gaussian_Abfs", "init");
@@ -572,6 +597,9 @@ auto Gaussian_Abfs::DPcal_lattice_sum(
 {
     if (power < 0.0 && !exclude_Gamma && this->kvec_c[ik].norm() < 1e-10)
         ModuleBase::WARNING_QUIT("Gaussian_Abfs::lattice_sum", "Gamma point for power<0.0 cannot be evaluated!");
+    if (ik >= this->n_cells.size())
+        ModuleBase::WARNING_QUIT("Gaussian_Abfs::DPcal_lattice_sum",
+                                 "3D reciprocal lattice tables are uninitialized (ewald_dimension != 3).");
 
     using namespace RI::Array_Operator;
 

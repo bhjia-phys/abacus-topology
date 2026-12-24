@@ -75,7 +75,8 @@ class Gaussian_Abfs
               const int& Lmax,
               const std::vector<ModuleBase::Vector3<double>>& kvec_c,
               const ModuleBase::Matrix3& G,
-              const double& lambda);
+              const double& lambda,
+              const int ewald_dimension = 3);
 
     RI::Tensor<std::complex<double>> get_Vq(const int& lp_max,
                                             const int& lq_max, // Maximum L for which to calculate interaction.
