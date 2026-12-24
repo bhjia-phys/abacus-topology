@@ -76,6 +76,7 @@ class Ewald_Vq
         const ModuleBase::Element_Basis_Index::IndexPermutation& abfs_old_to_new = {});
 
     void init_ions(const UnitCell& ucell, const std::array<Tcell, Ndim>& period_Vs_NAO);
+    void clear_working_memory();
 
     inline double get_exact_ccp_rmesh_times() const { return this->exact_ccp_rmesh_times; }
 
@@ -90,20 +91,24 @@ class Ewald_Vq
     inline std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> cal_Vq(
         const UnitCell& ucell,
         const double& chi,
-        std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in); // return Vq [0, Nk)
+        std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+        const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss = nullptr); // return Vq [0, Nk)
     inline std::map<TA, std::map<TAK, std::array<RI::Tensor<std::complex<double>>, Ndim>>> cal_dVq(
         const UnitCell& ucell,
         const double& chi,
         std::map<TA, std::map<TAC, std::array<RI::Tensor<Tdata>, Ndim>>>& dVs_in); // return Vq [0, Nk)
 
-    inline std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> cal_Vs(const UnitCell& ucell,
-                                                                 const double& chi,
-                                                                 std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in);
+    inline std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> cal_Vs(
+        const UnitCell& ucell,
+        const double& chi,
+        std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+        const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss = nullptr);
     inline std::pair<std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>,
                      std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>>
     cal_Vs_split(const UnitCell& ucell,
                  const double& chi,
-                 std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in);
+                 std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+                 const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss = nullptr);
     inline std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> cal_Vs_serial_full(
         const UnitCell& ucell,
         const double& chi,
@@ -117,7 +122,8 @@ class Ewald_Vq
         const UnitCell& ucell,
         const std::vector<TA>& list_A0,
         const std::vector<TAC>& list_A1,
-        std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in);
+        std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+        const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss = nullptr);
     inline std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> cal_bare_periodic_Vs(
         const UnitCell& ucell,
         const std::vector<TA>& list_A0,
@@ -183,6 +189,8 @@ class Ewald_Vq
     std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> g_lcaos;
     std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> g_abfs;
     std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> g_abfs_ccp;
+    ModuleBase::Element_Basis_Index::IndexLNM index_g_abfs;
+    std::vector<std::vector<std::vector<std::size_t>>> g_abfs_n_map;
     EwaldVqDetail::TailMode tail_mode = EwaldVqDetail::TailMode::Warn;
 
     /*
@@ -281,21 +289,22 @@ class Ewald_Vq
         const UnitCell& ucell,
         const std::vector<TA>& list_A0,
         const std::vector<TAC>& list_A1,
-        std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_minus_gauss); // return Vq [0, Nk)
+        const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_minus_gauss); // return Vq [0, Nk)
     inline std::map<TA, std::map<TAK, std::array<RI::Tensor<std::complex<double>>, Ndim>>> cal_dVq_minus_gauss(
         const UnitCell& ucell,
         const std::vector<TA>& list_A0,
         const std::vector<TAC>& list_A1,
-        std::map<TA, std::map<TAC, std::array<RI::Tensor<Tdata>, Ndim>>>& dVs_minus_gauss); // return Vq [0, Nk)
+        const std::map<TA, std::map<TAC, std::array<RI::Tensor<Tdata>, Ndim>>>& dVs_minus_gauss); // return Vq [0, Nk)
     template <typename Tout, typename Tin>
-    std::map<TA, std::map<TAK, Tout>> set_Vq_dVq_minus_gauss(const UnitCell& ucell,
-                                                             const std::vector<TA>& list_A0,
-                                                             const std::vector<TAC>& list_A1,
-                                                             std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss);
+    std::map<TA, std::map<TAK, Tout>> set_Vq_dVq_minus_gauss(
+        const UnitCell& ucell,
+        const std::vector<TA>& list_A0,
+        const std::vector<TAC>& list_A1,
+        const std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss);
 
     template <typename Tout, typename Tin>
     using T_func_DPcal_Vq_dVq_minus_gauss
-        = std::function<std::map<TA, std::map<TAK, Tout>>(std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss)>;
+        = std::function<std::map<TA, std::map<TAK, Tout>>(const std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss)>;
     template <typename Tout>
     using T_func_DPcal_Vq_dVq_gauss = std::function<std::map<TA, std::map<TAK, Tout>>(const int& shift_for_mpi)>;
     template <typename Tout, typename Tin>
@@ -303,7 +312,7 @@ class Ewald_Vq
         const UnitCell& ucell,
         const std::vector<TA>& list_A0_pair_k,
         const std::vector<TAK>& list_A1_pair_k,
-        std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss_in,
+        const std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss_in,
         const T_func_DPcal_Vq_dVq_minus_gauss<Tout, Tin>& func_cal_Vq_dVq_minus_gauss,
         const T_func_DPcal_Vq_dVq_gauss<Tout>& func_cal_Vq_dVq_gauss); // return Vq [0, Nk)
 
@@ -315,6 +324,9 @@ class Ewald_Vq
 
     std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> init_gauss(
         std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& orb_in);
+    std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> init_gauss_unique(
+        const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& orb_in,
+        std::vector<std::vector<std::vector<std::size_t>>>* n_map_out = nullptr);
 
     inline void apply_3d_gamma_g0_correction(const UnitCell& ucell,
                                              const int it0,

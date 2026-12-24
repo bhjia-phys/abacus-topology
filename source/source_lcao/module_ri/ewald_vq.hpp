@@ -309,8 +309,11 @@ void Ewald_Vq<Tdata>::init(const UnitCell& ucell,
         ModuleBase::WARNING_QUIT("Ewald_Vq::init", "ewald_dimension must be 2 or 3");
     }
 
-    this->g_lcaos = this->init_gauss(lcaos_in);
-    this->g_abfs = this->init_gauss(abfs_in);
+    // Gaussian_Abfs::Gauss depends only on (L, dr, nk, dk, dr_uniform, lambda),
+    // not on radial index N; deduplicate per (T, L) so cv.set_orbitals builds
+    // ~1 unique Gaussian per angular channel instead of repeating identical copies.
+    this->g_lcaos = this->init_gauss_unique(lcaos_in, nullptr);
+    this->g_abfs = this->init_gauss_unique(abfs_in, &this->g_abfs_n_map);
     this->g_abfs_ccp = Conv_Coulomb_Pot_K::cal_orbs_ccp(this->g_abfs,
                                                         this->coulomb_param,
                                                         this->exact_ccp_rmesh_times);
@@ -369,6 +372,9 @@ void Ewald_Vq<Tdata>::init(const UnitCell& ucell,
 
     const ModuleBase::Element_Basis_Index::Range range_abfs = ModuleBase::Element_Basis_Index::construct_range(abfs_in);
     this->index_abfs = ModuleBase::Element_Basis_Index::construct_index(range_abfs, abfs_old_to_new);
+    const ModuleBase::Element_Basis_Index::Range range_g_abfs
+        = ModuleBase::Element_Basis_Index::construct_range(this->g_abfs);
+    this->index_g_abfs = ModuleBase::Element_Basis_Index::construct_index(range_g_abfs);
 
     this->cv
         .set_orbitals(ucell,
@@ -378,8 +384,7 @@ void Ewald_Vq<Tdata>::init(const UnitCell& ucell,
                       this->g_abfs_ccp,
                       kmesh_times_in,
                       MGT_in,
-                      false,
-                      abfs_old_to_new);
+                      false);
     this->gaunt.create(MGT_in->Gaunt_Coefficients.getBound1(),
                        MGT_in->Gaunt_Coefficients.getBound2(),
                        MGT_in->Gaunt_Coefficients.getBound3());
@@ -575,6 +580,22 @@ void Ewald_Vq<Tdata>::init_ions(const UnitCell& ucell, const std::array<Tcell, N
     this->gaussian_abfs.init(ucell, 2 * this->abfs_Lmax + 1, neg_kvec, ucell.G, this->ewald_lambda, this->ewald_dimension);
 
     ModuleBase::timer::end("Ewald_Vq", "init_ions");
+}
+
+template <typename Tdata>
+void Ewald_Vq<Tdata>::clear_working_memory()
+{
+    this->cv.clear_working_memory();
+    this->gaussian_abfs.clear();
+    this->g_lcaos.clear();
+    this->g_lcaos.shrink_to_fit();
+    this->g_abfs.clear();
+    this->g_abfs.shrink_to_fit();
+    this->g_abfs_ccp.clear();
+    this->g_abfs_ccp.shrink_to_fit();
+    this->g_abfs_n_map.clear();
+    this->g_abfs_n_map.shrink_to_fit();
+    this->gaunt.create(1, 1, 1);
 }
 
 template <typename Tdata>
@@ -826,31 +847,44 @@ auto Ewald_Vq<Tdata>::project_Vs_dVs_gauss(const UnitCell& ucell,
                 Tresult data;
                 LRI_CV_Tools::init_elem(data, size0, size1);
 
-                // pA * pB * V(R)_gauss
-                for (int l0 = 0; l0 != this->g_abfs_ccp.at(it0).size(); ++l0)
+                // pA * pB * V(R)_gauss (mapped from deduplicated Gaussian channels)
+                const auto& g_block = Vs_dVs_gauss_in.at(list_A0[i0]).at(list_A1[i1]);
+                for (size_t l0 = 0; l0 != this->abfs.at(it0).size(); ++l0)
                 {
-                    for (int l1 = 0; l1 != this->g_abfs.at(it1).size(); ++l1)
+                    for (size_t l1 = 0; l1 != this->abfs.at(it1).size(); ++l1)
                     {
-                        for (size_t n0 = 0; n0 != this->g_abfs_ccp.at(it0).at(l0).size(); ++n0)
+                        for (size_t n0 = 0; n0 != this->abfs.at(it0).at(l0).size(); ++n0)
                         {
                             const double pA = this->multipole.at(it0).at(l0).at(n0);
-                            for (size_t n1 = 0; n1 != this->g_abfs.at(it1).at(l1).size(); ++n1)
+                            if (pA == 0.0)
+                            {
+                                continue;
+                            }
+                            const size_t gn0 = this->g_abfs_n_map.at(it0).at(l0).at(n0);
+                            for (size_t n1 = 0; n1 != this->abfs.at(it1).at(l1).size(); ++n1)
                             {
                                 const double pB = this->multipole.at(it1).at(l1).at(n1);
+                                if (pB == 0.0)
+                                {
+                                    continue;
+                                }
+                                const size_t gn1 = this->g_abfs_n_map.at(it1).at(l1).at(n1);
                                 Tin_convert pp = RI::Global_Func::convert<Tin_convert>(pA * pB);
                                 for (size_t m0 = 0; m0 != 2 * l0 + 1; ++m0)
                                 {
+                                    const size_t index0 = this->index_abfs.at(it0).at(l0).at(n0).at(m0);
+                                    const size_t g_index0 = this->index_g_abfs.at(it0).at(l0).at(gn0).at(m0);
                                     for (size_t m1 = 0; m1 != 2 * l1 + 1; ++m1)
                                     {
-                                        const size_t index0 = this->index_abfs.at(it0).at(l0).at(n0).at(m0);
                                         const size_t index1 = this->index_abfs.at(it1).at(l1).at(n1).at(m1);
+                                        const size_t g_index1 = this->index_g_abfs.at(it1).at(l1).at(gn1).at(m1);
 
                                         LRI_CV_Tools::add_elem(data,
                                                                index0,
                                                                index1,
-                                                               Vs_dVs_gauss_in.at(list_A0[i0]).at(list_A1[i1]),
-                                                               index0,
-                                                               index1,
+                                                               g_block,
+                                                               g_index0,
+                                                               g_index1,
                                                                pp);
                                     }
                                 }
@@ -1205,7 +1239,7 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq_gauss(const UnitCell& ucell,
 
                 const ModuleBase::Vector3<double> tau = tau0 - tau1;
                 auto data
-                    = func_DPget_Vq_dVq(this->g_abfs_ccp.at(it0).size() - 1, this->g_abfs.at(it1).size() - 1, ik, tau);
+                    = func_DPget_Vq_dVq(this->abfs.at(it0).size() - 1, this->abfs.at(it1).size() - 1, ik, tau);
 
 #pragma omp critical(Ewald_Vq_set_Vq_dVq_gauss)
                 Vq_dVq_gauss_out[list_A0_k[i0]][list_A1_k[i1]] = LRI_CV_Tools::mul2(alpha, data);
@@ -1221,7 +1255,7 @@ template <typename Tdata>
 auto Ewald_Vq<Tdata>::cal_Vq_minus_gauss(const UnitCell& ucell,
                                          const std::vector<TA>& list_A0,
                                          const std::vector<TAC>& list_A1,
-                                         std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_minus_gauss)
+                                         const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_minus_gauss)
     -> std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>>
 {
     ModuleBase::TITLE("Ewald_Vq", "cal_Vq_minus_gauss");
@@ -1239,7 +1273,7 @@ auto Ewald_Vq<Tdata>::cal_dVq_minus_gauss(
     const UnitCell& ucell,
     const std::vector<TA>& list_A0,
     const std::vector<TAC>& list_A1,
-    std::map<TA, std::map<TAC, std::array<RI::Tensor<Tdata>, Ndim>>>& dVs_minus_gauss)
+    const std::map<TA, std::map<TAC, std::array<RI::Tensor<Tdata>, Ndim>>>& dVs_minus_gauss)
     -> std::map<TA, std::map<TAK, std::array<RI::Tensor<std::complex<double>>, Ndim>>>
 {
     ModuleBase::TITLE("Ewald_Vq", "cal_dVq_minus_gauss");
@@ -1260,7 +1294,7 @@ template <typename Tout, typename Tin>
 auto Ewald_Vq<Tdata>::set_Vq_dVq_minus_gauss(const UnitCell& ucell,
                                              const std::vector<TA>& list_A0,
                                              const std::vector<TAC>& list_A1,
-                                             std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss)
+                                             const std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss)
     -> std::map<TA, std::map<TAK, Tout>>
 {
     ModuleBase::TITLE("Ewald_Vq", "set_Vq_dVq_minus_gauss");
@@ -1375,18 +1409,24 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq_minus_gauss(const UnitCell& ucell,
 template <typename Tdata>
 auto Ewald_Vq<Tdata>::cal_Vq(const UnitCell& ucell,
                              const double& chi,
-                             std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in)
+                             std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+                             const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss)
     -> std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>>
 {
     ModuleBase::TITLE("Ewald_Vq", "cal_Vq");
     ModuleBase::timer::tick("Ewald_Vq", "cal_Vq");
 
-    std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_minus_gauss = this->cal_Vs_minus_gauss(ucell,
-                                                                                             this->list_A0,
-                                                                                             this->list_A1,
-                                                                                             Vs_in,
-                                                                                             this->tail_mode == EwaldVqDetail::TailMode::Enlarge
-                                                                                                 || this->tail_mode == EwaldVqDetail::TailMode::Strict); //{ia0, {ia1, R}}
+    std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> computed_minus_gauss;
+    const auto& Vs_minus_gauss
+        = (precomputed_minus_gauss != nullptr)
+              ? *precomputed_minus_gauss
+              : (computed_minus_gauss = this->cal_Vs_minus_gauss(
+                     ucell,
+                     this->list_A0,
+                     this->list_A1,
+                     Vs_in,
+                     this->tail_mode == EwaldVqDetail::TailMode::Enlarge
+                         || this->tail_mode == EwaldVqDetail::TailMode::Strict)); //{ia0, {ia1, R}}
     const T_func_DPcal_Vq_dVq_minus_gauss<RI::Tensor<std::complex<double>>, RI::Tensor<Tdata>> func_cal_Vq_minus_gauss
         = std::bind(&Ewald_Vq<Tdata>::cal_Vq_minus_gauss,
                     this,
@@ -1406,9 +1446,10 @@ auto Ewald_Vq<Tdata>::cal_Vq(const UnitCell& ucell,
     auto Vq = this->set_Vq_dVq(ucell,
                                this->list_A0_pair_k,
                                this->list_A1_pair_k,
-	                               Vs_minus_gauss,
-	                               func_cal_Vq_minus_gauss,
-	                               func_cal_Vq_gauss); //{ia0, ia1}
+                               Vs_minus_gauss,
+                               func_cal_Vq_minus_gauss,
+                               func_cal_Vq_gauss); //{ia0, ia1}
+    computed_minus_gauss.clear();
 
     ModuleBase::timer::end("Ewald_Vq", "cal_Vq");
     return Vq;
@@ -1461,7 +1502,7 @@ template <typename Tout, typename Tin>
 auto Ewald_Vq<Tdata>::set_Vq_dVq(const UnitCell& ucell,
                                  const std::vector<TA>& list_A0_pair_k,
                                  const std::vector<TAK>& list_A1_pair_k,
-                                 std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss_in,
+                                 const std::map<TA, std::map<TAC, Tin>>& Vs_dVs_minus_gauss_in,
                                  const T_func_DPcal_Vq_dVq_minus_gauss<Tout, Tin>& func_cal_Vq_dVq_minus_gauss,
                                  const T_func_DPcal_Vq_dVq_gauss<Tout>& func_cal_Vq_dVq_gauss)
     -> std::map<TA, std::map<TAK, Tout>>
@@ -1541,16 +1582,25 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq(const UnitCell& ucell,
             const size_t size1 = this->index_abfs[it1].count_size;
             Tout data;
             LRI_CV_Tools::init_elem(data, size0, size1);
-            for (int l0 = 0; l0 != this->g_abfs_ccp.at(it0).size(); ++l0)
+            const auto& vq_gauss_block = Vq_dVq_gauss.at(list_A0_pair_k[i0]).at(list_A1_pair_k[i1]);
+            for (size_t l0 = 0; l0 != this->abfs.at(it0).size(); ++l0)
             {
-                for (int l1 = 0; l1 != this->g_abfs.at(it1).size(); ++l1)
+                for (size_t l1 = 0; l1 != this->abfs.at(it1).size(); ++l1)
                 {
-                    for (size_t n0 = 0; n0 != this->g_abfs_ccp.at(it0).at(l0).size(); ++n0)
+                    for (size_t n0 = 0; n0 != this->abfs.at(it0).at(l0).size(); ++n0)
                     {
                         const double pA = this->multipole.at(it0).at(l0).at(n0);
-                        for (size_t n1 = 0; n1 != this->g_abfs.at(it1).at(l1).size(); ++n1)
+                        if (pA == 0.0)
+                        {
+                            continue;
+                        }
+                        for (size_t n1 = 0; n1 != this->abfs.at(it1).at(l1).size(); ++n1)
                         {
                             const double pB = this->multipole.at(it1).at(l1).at(n1);
+                            if (pB == 0.0)
+                            {
+                                continue;
+                            }
                             Tin_convert frac = RI::Global_Func::convert<Tin_convert>(pA * pB);
                             for (size_t m0 = 0; m0 != 2 * l0 + 1; ++m0)
                             {
@@ -1564,7 +1614,7 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq(const UnitCell& ucell,
                                     LRI_CV_Tools::add_elem(data,
                                                            index0,
                                                            index1,
-                                                           Vq_dVq_gauss.at(list_A0_pair_k[i0]).at(list_A1_pair_k[i1]),
+                                                           vq_gauss_block,
                                                            lm0,
                                                            lm1,
                                                            frac);
@@ -1591,13 +1641,15 @@ auto Ewald_Vq<Tdata>::set_Vq_dVq(const UnitCell& ucell,
 template <typename Tdata>
 auto Ewald_Vq<Tdata>::cal_Vs(const UnitCell& ucell,
                              const double& chi,
-                             std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in) //{ia0, {ia1, R}}
+                             std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+                             const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss) //{ia0, {ia1, R}}
     -> std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>
 {
 	ModuleBase::TITLE("Ewald_Vq", "cal_Vs");
 	ModuleBase::timer::tick("Ewald_Vq", "cal_Vs");
 
-    std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> Vq = this->cal_Vq(ucell, chi, Vs_in);
+    std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> Vq
+        = this->cal_Vq(ucell, chi, Vs_in, precomputed_minus_gauss);
     auto Vs = this->set_Vs_dVs<RI::Tensor<Tdata>>(ucell,
                                                   this->list_A0_pair_R_period,
                                                   this->list_A1_pair_R_period,
@@ -1610,19 +1662,25 @@ auto Ewald_Vq<Tdata>::cal_Vs(const UnitCell& ucell,
 template <typename Tdata>
 auto Ewald_Vq<Tdata>::cal_Vs_split(const UnitCell& ucell,
                                    const double& chi,
-                                   std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in)
+                                   std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+                                   const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss)
     -> std::pair<std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>,
                  std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>>
 {
     ModuleBase::TITLE("Ewald_Vq", "cal_Vs_split");
     ModuleBase::timer::tick("Ewald_Vq", "cal_Vs_split");
 
-    std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_minus_gauss = this->cal_Vs_minus_gauss(ucell,
-                                                                                             this->list_A0,
-                                                                                             this->list_A1,
-                                                                                             Vs_in,
-                                                                                             this->tail_mode == EwaldVqDetail::TailMode::Enlarge
-                                                                                                 || this->tail_mode == EwaldVqDetail::TailMode::Strict);
+    std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> computed_minus_gauss;
+    const auto& Vs_minus_gauss
+        = (precomputed_minus_gauss != nullptr)
+              ? *precomputed_minus_gauss
+              : (computed_minus_gauss = this->cal_Vs_minus_gauss(
+                     ucell,
+                     this->list_A0,
+                     this->list_A1,
+                     Vs_in,
+                     this->tail_mode == EwaldVqDetail::TailMode::Enlarge
+                         || this->tail_mode == EwaldVqDetail::TailMode::Strict));
     const int shift_for_mpi = std::floor(this->nks0 / 2.0);
     std::set<TA> atoms00;
     std::set<TA> atoms01;
@@ -1636,7 +1694,7 @@ auto Ewald_Vq<Tdata>::cal_Vs_split(const UnitCell& ucell,
     }
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_minus_gauss_comm
         = RI_2D_Comm::comm_map2_first(this->mpi_comm, Vs_minus_gauss, atoms00, atoms01);
-    Vs_minus_gauss.clear();
+    computed_minus_gauss.clear();
     std::map<TA, std::map<TAK, RI::Tensor<std::complex<double>>>> Vq_short_local
         = this->cal_Vq_minus_gauss(ucell,
                                    this->list_A0_pair_R,
@@ -1700,16 +1758,24 @@ auto Ewald_Vq<Tdata>::cal_Vs_split(const UnitCell& ucell,
 
             RI::Tensor<std::complex<double>> data;
             LRI_CV_Tools::init_elem(data, this->index_abfs[it0].count_size, this->index_abfs[it1].count_size);
-            for (int l0 = 0; l0 != this->g_abfs_ccp.at(it0).size(); ++l0)
+            for (size_t l0 = 0; l0 != this->abfs.at(it0).size(); ++l0)
             {
-                for (int l1 = 0; l1 != this->g_abfs.at(it1).size(); ++l1)
+                for (size_t l1 = 0; l1 != this->abfs.at(it1).size(); ++l1)
                 {
-                    for (size_t n0 = 0; n0 != this->g_abfs_ccp.at(it0).at(l0).size(); ++n0)
+                    for (size_t n0 = 0; n0 != this->abfs.at(it0).at(l0).size(); ++n0)
                     {
                         const double pA = this->multipole.at(it0).at(l0).at(n0);
-                        for (size_t n1 = 0; n1 != this->g_abfs.at(it1).at(l1).size(); ++n1)
+                        if (pA == 0.0)
+                        {
+                            continue;
+                        }
+                        for (size_t n1 = 0; n1 != this->abfs.at(it1).at(l1).size(); ++n1)
                         {
                             const double pB = this->multipole.at(it1).at(l1).at(n1);
+                            if (pB == 0.0)
+                            {
+                                continue;
+                            }
                             Tin_convert frac = RI::Global_Func::convert<Tin_convert>(pA * pB);
                             for (size_t m0 = 0; m0 != 2 * l0 + 1; ++m0)
                             {
@@ -2009,22 +2075,30 @@ auto Ewald_Vq<Tdata>::cal_short_range_tail_stats(
 }
 
 template <typename Tdata>
-auto Ewald_Vq<Tdata>::cal_short_range_Vs(const UnitCell& ucell,
-                                         const std::vector<TA>& list_A0,
-                                         const std::vector<TAC>& list_A1,
-                                         std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in)
+auto Ewald_Vq<Tdata>::cal_short_range_Vs(
+    const UnitCell& ucell,
+    const std::vector<TA>& list_A0,
+    const std::vector<TAC>& list_A1,
+    std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>& Vs_in,
+    const std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>* precomputed_minus_gauss)
     -> std::map<TA, std::map<TAC, RI::Tensor<Tdata>>>
 {
     ModuleBase::TITLE("Ewald_Vq", "cal_short_range_Vs");
     ModuleBase::timer::tick("Ewald_Vq", "cal_short_range_Vs");
 
-    auto Vs_minus_gauss = this->cal_Vs_minus_gauss(ucell,
-                                                   list_A0,
-                                                   list_A1,
-                                                   Vs_in,
-                                                   this->tail_mode == EwaldVqDetail::TailMode::Enlarge
-                                                       || this->tail_mode == EwaldVqDetail::TailMode::Strict);
+    std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> computed_minus_gauss;
+    const auto& Vs_minus_gauss
+        = (precomputed_minus_gauss != nullptr)
+              ? *precomputed_minus_gauss
+              : (computed_minus_gauss = this->cal_Vs_minus_gauss(
+                     ucell,
+                     list_A0,
+                     list_A1,
+                     Vs_in,
+                     this->tail_mode == EwaldVqDetail::TailMode::Enlarge
+                         || this->tail_mode == EwaldVqDetail::TailMode::Strict));
     auto Vq_minus_gauss = this->cal_Vq_minus_gauss(ucell, list_A0, list_A1, Vs_minus_gauss);
+    computed_minus_gauss.clear();
     auto Vs_short = this->set_Vs_dVs<RI::Tensor<Tdata>>(ucell,
                                                         this->list_A0_pair_R_period,
                                                         this->list_A1_pair_R_period,
@@ -2181,16 +2255,24 @@ auto Ewald_Vq<Tdata>::cal_long_range_Vs_gauss(const UnitCell& ucell, const doubl
 
             RI::Tensor<std::complex<double>> data;
             LRI_CV_Tools::init_elem(data, this->index_abfs[it0].count_size, this->index_abfs[it1].count_size);
-            for (int l0 = 0; l0 != this->g_abfs_ccp.at(it0).size(); ++l0)
+            for (size_t l0 = 0; l0 != this->abfs.at(it0).size(); ++l0)
             {
-                for (int l1 = 0; l1 != this->g_abfs.at(it1).size(); ++l1)
+                for (size_t l1 = 0; l1 != this->abfs.at(it1).size(); ++l1)
                 {
-                    for (size_t n0 = 0; n0 != this->g_abfs_ccp.at(it0).at(l0).size(); ++n0)
+                    for (size_t n0 = 0; n0 != this->abfs.at(it0).at(l0).size(); ++n0)
                     {
                         const double pA = this->multipole.at(it0).at(l0).at(n0);
-                        for (size_t n1 = 0; n1 != this->g_abfs.at(it1).at(l1).size(); ++n1)
+                        if (pA == 0.0)
+                        {
+                            continue;
+                        }
+                        for (size_t n1 = 0; n1 != this->abfs.at(it1).at(l1).size(); ++n1)
                         {
                             const double pB = this->multipole.at(it1).at(l1).at(n1);
+                            if (pB == 0.0)
+                            {
+                                continue;
+                            }
                             Tin_convert frac = RI::Global_Func::convert<Tin_convert>(pA * pB);
                             for (size_t m0 = 0; m0 != 2 * l0 + 1; ++m0)
                             {
@@ -2391,6 +2473,77 @@ std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> Ewald_Vq<Tdata>::ini
             for (size_t N = 0; N != orb_in[T][L].size(); ++N)
             {
                 gauss[T][L][N] = this->gaussian_abfs.Gauss(orb_in[T][L][N], this->ewald_lambda);
+            }
+        }
+    }
+
+    return gauss;
+}
+
+template <typename Tdata>
+std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> Ewald_Vq<Tdata>::init_gauss_unique(
+    const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>>& orb_in,
+    std::vector<std::vector<std::vector<std::size_t>>>* n_map_out)
+{
+    struct GaussGridKey
+    {
+        int l = 0;
+        double dr = 0.0;
+        int nk = 0;
+        double dk = 0.0;
+        double dr_uniform = 0.0;
+        bool operator==(const GaussGridKey& o) const
+        {
+            return l == o.l && dr == o.dr && nk == o.nk && dk == o.dk && dr_uniform == o.dr_uniform;
+        }
+    };
+
+    std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> gauss(orb_in.size());
+    if (n_map_out != nullptr)
+    {
+        n_map_out->assign(orb_in.size(), {});
+    }
+
+    for (size_t T = 0; T != orb_in.size(); ++T)
+    {
+        gauss[T].resize(orb_in[T].size());
+        if (n_map_out != nullptr)
+        {
+            (*n_map_out)[T].resize(orb_in[T].size());
+        }
+        for (size_t L = 0; L != orb_in[T].size(); ++L)
+        {
+            std::vector<GaussGridKey> seen_keys;
+            if (n_map_out != nullptr)
+            {
+                (*n_map_out)[T][L].resize(orb_in[T][L].size(), 0);
+            }
+            for (size_t N = 0; N != orb_in[T][L].size(); ++N)
+            {
+                const Numerical_Orbital_Lm& orb = orb_in[T][L][N];
+                const GaussGridKey key{orb.getL(),
+                                       orb.get_rab().back(),
+                                       orb.getNk(),
+                                       orb.getDk(),
+                                       orb.getDruniform()};
+                std::size_t matched = seen_keys.size();
+                for (std::size_t k = 0; k < seen_keys.size(); ++k)
+                {
+                    if (seen_keys[k] == key)
+                    {
+                        matched = k;
+                        break;
+                    }
+                }
+                if (matched == seen_keys.size())
+                {
+                    seen_keys.push_back(key);
+                    gauss[T][L].push_back(this->gaussian_abfs.Gauss(orb, this->ewald_lambda));
+                }
+                if (n_map_out != nullptr)
+                {
+                    (*n_map_out)[T][L][N] = matched;
+                }
             }
         }
     }

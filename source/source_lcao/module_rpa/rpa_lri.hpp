@@ -37,6 +37,7 @@
 #include "source_lcao/module_rpa/module_librpa_io/librpa_stru_symmetry.h"
 #include "source_lcao/module_rpa/module_librpa_io/librpa_stru_units.h"
 #include "rpa_abfs_preorthogonalization.h"
+#include "source_base/sph_bessel_recursive.h"
 #include "source_basis/module_ao/elem_basis_idx_orb.h"
 #include "source_lcao/module_lr/utils/spectrum_mo.hpp"
 #include "source_estate/elecstate_lcao.h"
@@ -1172,6 +1173,11 @@ void RPA_LRI<T, Tdata>::postSCF(const UnitCell& ucell,
         RpaLriDetail::trim_malloc_cache();
     }
     this->output_ewald_coulomb(ucell, kv, orb);
+    if (!GlobalC::exx_info.info_global.cal_exx)
+    {
+        ModuleBase::Sph_Bessel_Recursive_Pool::D2::clear();
+        RpaLriDetail::trim_malloc_cache();
+    }
 
     ModuleBase::timer::end("RPA_LRI", "postSCF");
 }
@@ -1422,6 +1428,7 @@ void RPA_LRI<T, Tdata>::output_cut_coulomb_cs(const UnitCell& ucell,
     Vs_cut_IJR.clear();
     const std::array<Tcell, Ndim> period = {p_kv->nmp[0], p_kv->nmp[1], p_kv->nmp[2]};
     this->Vs_period = RI::RI_Tools::cal_period(Vs_cut_IJ, period);
+    Vs_cut_IJ.clear();
     if (this->runtime.input.out_librpa_reader_version == 1)
     {
         const bool use_shrink = this->info.shrink_abfs_pca_thr >= 0.0;
@@ -1447,6 +1454,7 @@ void RPA_LRI<T, Tdata>::output_cut_coulomb_cs(const UnitCell& ucell,
         this->out_Cs_v1(ucell, Cs, prefix);
     }
     this->Cs_period = RI::RI_Tools::cal_period(Cs, period);
+    Cs.clear();
     this->Cs_period = exx_lri_rpa->exx_lri.post_2D.set_tensors_map2(this->Cs_period);
 
     if (this->runtime.input.out_librpa_reader_version == 1)
@@ -1583,7 +1591,13 @@ void RPA_LRI<T, Tdata>::output_ewald_coulomb(const UnitCell& ucell, const K_Vect
         }
 
         // Direct reciprocal/mixed-Fourier Coulomb needs only the auxiliary basis
-        // metadata and Ewald parameters; skip building unused real-space tables.
+        // metadata and Ewald parameters; skip building unused real-space tables
+        // and release the global spherical Bessel pool when no hybrid-SCF EXX is live.
+        if (!GlobalC::exx_info.info_global.cal_exx)
+        {
+            ModuleBase::Sph_Bessel_Recursive_Pool::D2::clear();
+            RpaLriDetail::trim_malloc_cache();
+        }
         exx_full_coulomb->init_direct(mpi_comm, ucell, kv, orb, selected_abfs);
 
         const bool use_shrink = this->info.shrink_abfs_pca_thr >= 0.0;
@@ -1815,14 +1829,6 @@ void RPA_LRI<T, Tdata>::cal_large_Cs(const UnitCell& ucell, const LCAO_Orbitals&
     {
         throw std::invalid_argument("RPA_LRI::cal_large_Cs expected a Center2 cut-Coulomb object after init_spencer.");
     }
-    center2_obj_it->second.cv.set_orbitals(ucell,
-                                           orb,
-                                           this->lcaos,
-                                           this->abfs,
-                                           center2_obj_it->second.abfs_ccp,
-                                           this->info.kmesh_times,
-                                           this->MGT, // get MGT from exx_cut_coulomb and used in `cal_abfs_overlap`
-                                           true);
 
     const std::array<Tcell, Ndim> period_Vs
         = LRI_CV_Tools::cal_latvec_range<Tcell>(1 + this->ccp_rmesh_times_cut, ucell, orb_cutoff_);
@@ -1831,6 +1837,10 @@ void RPA_LRI<T, Tdata>::cal_large_Cs(const UnitCell& ucell, const LCAO_Orbitals&
     ModuleBase::GlobalFunc::DONE(this->runtime.log, "cal_large_Vs start");
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_cut_IJR
         = center2_obj_it->second.cv.cal_Vs(ucell, list_As_Vs.first, list_As_Vs.second[0], {{"writable_Vws", true}});
+    if (!this->runtime.input.out_unshrinked_v)
+    {
+        Vs_cut_IJR.clear();
+    }
     ModuleBase::GlobalFunc::DONE(this->runtime.log, "cal_large_Vs end");
 
     const std::array<Tcell, Ndim> period_Cs = LRI_CV_Tools::cal_latvec_range<Tcell>(2, ucell, orb_cutoff_);
@@ -1846,6 +1856,10 @@ void RPA_LRI<T, Tdata>::cal_large_Cs(const UnitCell& ucell, const LCAO_Orbitals&
                                                        {"writable_dCws", true},
                                                        {"writable_Vws", false},
                                                        {"writable_dVws", false}});
+    center2_obj_it->second.cv.clear_working_memory();
+    center2_obj_it->second.abfs_ccp.clear();
+    center2_obj_it->second.abfs_ccp.shrink_to_fit();
+    RpaLriDetail::trim_malloc_cache();
     ModuleBase::GlobalFunc::DONE(this->runtime.log, "cal_large_Cs");
 
     std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> tmp;
@@ -1885,6 +1899,7 @@ void RPA_LRI<T, Tdata>::cal_large_Cs(const UnitCell& ucell, const LCAO_Orbitals&
         this->out_Cs_v1(ucell, Cs, "v1_Cs_hartree_data_");
     }
     this->Cs_period = RI::RI_Tools::cal_period(Cs, period);
+    Cs.clear();
     this->Cs_period = exx_cut_coulomb->exx_lri.post_2D.set_tensors_map2(this->Cs_period);
     if (this->runtime.input.out_librpa_reader_version == 1)
     {
@@ -3229,16 +3244,18 @@ void RPA_LRI<T, Tdata>::out_Cs_v1(const UnitCell& ucell,
             record.nw1 = i_num;
             record.nw2 = j_num;
             record.naux = static_cast<int>(tmp_Cs.shape[0]);
-            for (int i = 0; i != record.nw1; ++i)
+            const Tdata* data_ptr = tmp_Cs.ptr();
+            const std::size_t n_elem = tmp_Cs.get_shape_all();
+            double max_abs = 0.0;
+            for (std::size_t idx = 0; idx < n_elem; ++idx)
             {
-                for (int j = 0; j != record.nw2; ++j)
+                const double val = std::abs(RpaLriDetail::real_as_double(data_ptr[idx]));
+                if (val > max_abs)
                 {
-                    for (int mu = 0; mu != record.naux; ++mu)
-                    {
-                        record.max_abs = std::max(record.max_abs, std::abs(RpaLriDetail::real_as_double(tmp_Cs(mu, i, j))));
-                    }
+                    max_abs = val;
                 }
             }
+            record.max_abs = max_abs;
             records.push_back(record);
         }
     }
@@ -3298,19 +3315,32 @@ void RPA_LRI<T, Tdata>::out_Cs_v1(const UnitCell& ucell,
         RpaLriDetail::write_scalar(ofs, record.max_abs, out_name);
         RpaLriDetail::write_scalar(ofs, record.offset, out_name);
     }
+    std::vector<double> write_buf;
     for (const auto& record: records)
     {
-        for (int i = 0; i != record.nw1; ++i)
+        const std::size_t naux = static_cast<std::size_t>(record.naux);
+        const std::size_t nw12 = static_cast<std::size_t>(record.nw1) * static_cast<std::size_t>(record.nw2);
+        const std::size_t n_elem = naux * nw12;
+        write_buf.resize(n_elem);
+        const Tdata* src = record.tensor->ptr();
+        constexpr std::size_t TILE = 32;
+        for (std::size_t mu0 = 0; mu0 < naux; mu0 += TILE)
         {
-            for (int j = 0; j != record.nw2; ++j)
+            const std::size_t mu1 = std::min(mu0 + TILE, naux);
+            for (std::size_t ij0 = 0; ij0 < nw12; ij0 += TILE)
             {
-                for (int mu = 0; mu != record.naux; ++mu)
+                const std::size_t ij1 = std::min(ij0 + TILE, nw12);
+                for (std::size_t mu = mu0; mu < mu1; ++mu)
                 {
-                    const double value = RpaLriDetail::real_as_double((*record.tensor)(mu, i, j));
-                    RpaLriDetail::write_scalar(ofs, value, out_name);
+                    const Tdata* src_row = src + mu * nw12;
+                    for (std::size_t ij = ij0; ij < ij1; ++ij)
+                    {
+                        write_buf[ij * naux + mu] = RpaLriDetail::real_as_double(src_row[ij]);
+                    }
                 }
             }
         }
+        RpaLriDetail::checked_write(ofs, write_buf.data(), n_elem * sizeof(double), out_name);
     }
     ofs.close();
     ModuleBase::timer::tick("RPA_LRI", "out_Cs_v1");

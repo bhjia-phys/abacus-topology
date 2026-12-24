@@ -142,7 +142,9 @@ namespace Conv_Coulomb_Pot_K
 			orbs.getDk(),
 			orbs.getDruniform(),
 			false,
-			true, PARAM.inp.cal_force);
+			true,
+			false,
+			false);
 		return orbs_ccp;
 	}
 
@@ -246,7 +248,8 @@ namespace Conv_Coulomb_Pot_K
                                   orbs.getDruniform(),
                                   false,
                                   true,
-                                  PARAM.inp.cal_force);
+                                  false,
+                                  false);
         return orbs_ccp;
     }
 

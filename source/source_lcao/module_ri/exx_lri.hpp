@@ -942,6 +942,8 @@ struct EwaldRealspaceRange
     std::array<int, 3> period{};
     TailDistribution distribution;
     TensorMap bare_coulomb;
+    bool has_production_difference = false;
+    TensorMap production_difference;
 };
 
 inline void print_ewald_tail_report(const Exx_Info::Exx_Info_RI& info,
@@ -1046,7 +1048,7 @@ inline EwaldRealspaceRange<Tdata> select_ewald_realspace_range(
 
         const bool truncate_analytic_tail = tail_mode == EwaldVqDetail::TailMode::Enlarge
                                             || tail_mode == EwaldVqDetail::TailMode::Strict;
-        const auto production_difference = evq.cal_realspace_difference(
+        auto production_difference = evq.cal_realspace_difference(
             ucell,
             selected.distribution.first,
             selected.distribution.second[0],
@@ -1113,6 +1115,8 @@ inline EwaldRealspaceRange<Tdata> select_ewald_realspace_range(
             throw std::runtime_error(
                 "Ewald short-range tail did not converge within the configured expansion limit");
         }
+        selected.has_production_difference = true;
+        selected.production_difference = std::move(production_difference);
         break;
     }
     return selected;
@@ -1543,6 +1547,8 @@ void Exx_LRI<Tdata>::cal_exx_ions(const UnitCell& ucell,
 	std::pair<std::vector<TA>, std::vector<std::vector<std::pair<TA,std::array<Tcell,Ndim>>>>>
 		list_As_Vs = RI::Distribute_Equally::distribute_atoms_periods(this->mpi_comm, atoms, period_Vs, 2, false);
 	std::map<TA,std::map<TAC,RI::Tensor<Tdata>>> selected_ewald_bare;
+	bool selected_ewald_has_prod_diff = false;
+	std::map<TA,std::map<TAC,RI::Tensor<Tdata>>> selected_ewald_prod_diff;
 	const auto ewald_settings = this->coulomb_settings.find(Conv_Coulomb_Pot_K::Coulomb_Method::Ewald);
 	if (ewald_settings != this->coulomb_settings.end())
 	{
@@ -1561,6 +1567,8 @@ void Exx_LRI<Tdata>::cal_exx_ions(const UnitCell& ucell,
 		period_Vs = selected_range.period;
 		list_As_Vs = std::move(selected_range.distribution);
 		selected_ewald_bare = std::move(selected_range.bare_coulomb);
+		selected_ewald_has_prod_diff = selected_range.has_production_difference;
+		selected_ewald_prod_diff = std::move(selected_range.production_difference);
 	}
 
 	std::map<TA,std::map<TAC,RI::Tensor<Tdata>>> Vs;
@@ -1629,7 +1637,8 @@ void Exx_LRI<Tdata>::cal_exx_ions(const UnitCell& ucell,
 									ucell,
 									list_As_Vs.first,
 									list_As_Vs.second[0],
-									Vs_temp);
+									Vs_temp,
+									selected_ewald_has_prod_diff ? &selected_ewald_prod_diff : nullptr);
 								Vs_ewald_long_temp
 									= this->exx_objs[settings_list.first].evq.cal_long_range_Vs_gauss(
 										ucell,
@@ -1657,7 +1666,11 @@ void Exx_LRI<Tdata>::cal_exx_ions(const UnitCell& ucell,
 							}
 							else
 							{
-								Vs_ewald_temp = this->exx_objs[settings_list.first].evq.cal_Vs(ucell, chi, Vs_temp);
+								Vs_ewald_temp = this->exx_objs[settings_list.first].evq.cal_Vs(
+									ucell,
+									chi,
+									Vs_temp,
+									selected_ewald_has_prod_diff ? &selected_ewald_prod_diff : nullptr);
 							}
 						}
 						break;
@@ -2223,6 +2236,13 @@ void Exx_LRI<Tdata>::cal_cut_coulomb_cs(
 		this->exx_lri.set_Cs(Cs, this->info.C_threshold);
 	}
 
+	// Release heavy Center2 radial tables, pair caches, and abfs_ccp immediately
+	// while keeping cv.index_abfs intact for subsequent LibRPA basis/Coulomb export.
+	center2_obj_it->second.cv.clear_working_memory();
+	center2_obj_it->second.abfs_ccp.clear();
+	center2_obj_it->second.abfs_ccp.shrink_to_fit();
+	ExxLriDetail::trim_malloc_cache();
+
 	ModuleBase::timer::end("Exx_LRI", "cal_cut_coulomb_cs");
 }
 
@@ -2276,6 +2296,8 @@ void Exx_LRI<Tdata>::cal_ewald_coulomb(std::map<TA, std::map<TAC, RI::Tensor<Tda
 		auto list_As_Vs
 			= RI::Distribute_Equally::distribute_atoms_periods(this->mpi_comm, atoms, period_Vs, 2, false);
 		std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_temp;
+		bool selected_has_prod_diff = false;
+		std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> selected_prod_diff;
 		if (settings_list.first == Conv_Coulomb_Pot_K::Coulomb_Method::Ewald)
 		{
 			auto selected_range = ExxLriDetail::select_ewald_realspace_range(
@@ -2293,6 +2315,19 @@ void Exx_LRI<Tdata>::cal_ewald_coulomb(std::map<TA, std::map<TAC, RI::Tensor<Tda
 			period_Vs = selected_range.period;
 			list_As_Vs = std::move(selected_range.distribution);
 			Vs_temp = std::move(selected_range.bare_coulomb);
+			selected_has_prod_diff = selected_range.has_production_difference;
+			selected_prod_diff = std::move(selected_range.production_difference);
+
+			// Bare-Coulomb radial tables & Vws are no longer needed once
+			// select_ewald_realspace_range completes; free before Ewald k-space transforms.
+			this->exx_objs[settings_list.first].cv.clear_working_memory();
+			this->exx_objs[settings_list.first].abfs_ccp.clear();
+			this->exx_objs[settings_list.first].abfs_ccp.shrink_to_fit();
+			if (selected_has_prod_diff && components == nullptr)
+			{
+				Vs_temp.clear();
+			}
+			ExxLriDetail::trim_malloc_cache();
 		}
 		else
 		{
@@ -2309,6 +2344,7 @@ void Exx_LRI<Tdata>::cal_ewald_coulomb(std::map<TA, std::map<TAC, RI::Tensor<Tda
 
 		if (settings_list.first == Conv_Coulomb_Pot_K::Coulomb_Method::Ewald)
 		{
+			const auto* precomputed_diff = selected_has_prod_diff ? &selected_prod_diff : nullptr;
 			std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_ewald;
 			std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_ewald_short;
 			std::map<TA, std::map<TAC, RI::Tensor<Tdata>>> Vs_ewald_long;
@@ -2320,10 +2356,12 @@ void Exx_LRI<Tdata>::cal_ewald_coulomb(std::map<TA, std::map<TAC, RI::Tensor<Tda
 				case Conv_Coulomb_Pot_K::Coulomb_Type::Fock:
 					{
 						double chi = this->exx_objs[settings_list.first].evq.get_singular_chi(ucell, param_list.second, 2.0);
-						Vs_ewald_temp = this->exx_objs[settings_list.first].evq.cal_Vs(ucell, chi, Vs_temp);
+						Vs_ewald_temp = this->exx_objs[settings_list.first].evq.cal_Vs(
+							ucell, chi, Vs_temp, precomputed_diff);
 						if (Vs_short_IJR != nullptr || Vs_long_IJR != nullptr)
 						{
-							auto Vs_split = this->exx_objs[settings_list.first].evq.cal_Vs_split(ucell, chi, Vs_temp);
+							auto Vs_split = this->exx_objs[settings_list.first].evq.cal_Vs_split(
+								ucell, chi, Vs_temp, precomputed_diff);
 							Vs_ewald_short = Vs_ewald_short.empty() ? Vs_split.first
 							                                      : LRI_CV_Tools::add(Vs_ewald_short, Vs_split.first);
 							Vs_ewald_long = Vs_ewald_long.empty() ? Vs_split.second
@@ -2340,7 +2378,8 @@ void Exx_LRI<Tdata>::cal_ewald_coulomb(std::map<TA, std::map<TAC, RI::Tensor<Tda
 							ucell,
 							list_As_Vs.first,
 							list_As_Vs.second[0],
-							Vs_temp);
+							Vs_temp,
+							precomputed_diff);
 						auto long_range
 							= this->exx_objs[settings_list.first].evq.cal_long_range_Vs_gauss(ucell, chi);
 						auto gaussian_real = LRI_CV_Tools::minus(bare_periodic, short_range);
@@ -2366,6 +2405,9 @@ void Exx_LRI<Tdata>::cal_ewald_coulomb(std::map<TA, std::map<TAC, RI::Tensor<Tda
 				}
 				Vs_ewald = Vs_ewald.empty() ? Vs_ewald_temp : LRI_CV_Tools::add(Vs_ewald, Vs_ewald_temp);
 			}
+			selected_prod_diff.clear();
+			this->exx_objs[settings_list.first].evq.clear_working_memory();
+			ExxLriDetail::trim_malloc_cache();
 			if (Vs_short_IJR != nullptr)
 			{
 				*Vs_short_IJR = Vs_short_IJR->empty() ? Vs_ewald_short : LRI_CV_Tools::add(*Vs_short_IJR, Vs_ewald_short);
@@ -2374,7 +2416,7 @@ void Exx_LRI<Tdata>::cal_ewald_coulomb(std::map<TA, std::map<TAC, RI::Tensor<Tda
 			{
 				*Vs_long_IJR = Vs_long_IJR->empty() ? Vs_ewald_long : LRI_CV_Tools::add(*Vs_long_IJR, Vs_ewald_long);
 			}
-			Vs_temp = Vs_ewald;
+			Vs_temp = std::move(Vs_ewald);
 		}
 
 		Vs_full = Vs_full.empty() ? Vs_temp : LRI_CV_Tools::add(Vs_full, Vs_temp);

@@ -134,6 +134,8 @@ Calculate the lattice sum over a Gaussian:
     // construct gaussian basis based on original NAO
     Numerical_Orbital_Lm Gauss(const Numerical_Orbital_Lm& orb, const double& lambda);
 
+    void clear();
+
   private:
     double lambda;
     double tpiba;

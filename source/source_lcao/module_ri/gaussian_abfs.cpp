@@ -414,9 +414,28 @@ Numerical_Orbital_Lm Gaussian_Abfs::Gauss(const Numerical_Orbital_Lm& orb, const
                               orb.getDruniform(),
                               false,
                               true,
-                              PARAM.inp.cal_force);
+                              false,
+                              false);
 
     return gaussian;
+}
+
+void Gaussian_Abfs::clear()
+{
+    this->kvec_c.clear();
+    this->kvec_c.shrink_to_fit();
+    this->qGvecs.clear();
+    this->qGvecs.shrink_to_fit();
+    this->gvecs_direct.clear();
+    this->gvecs_direct.shrink_to_fit();
+    this->n_cells.clear();
+    this->n_cells.shrink_to_fit();
+    this->n_supercells_2d.clear();
+    this->n_supercells_2d.shrink_to_fit();
+    this->check_gamma.clear();
+    this->check_gamma.shrink_to_fit();
+    this->ylm.clear();
+    this->ylm.shrink_to_fit();
 }
 
 double Gaussian_Abfs::double_factorial(const int& n)

@@ -76,11 +76,21 @@ public:
 	{
 		public:
 		static std::vector<Sph_Bessel_Recursive::D1> sb_pool;
+		static void clear()
+		{
+			sb_pool.clear();
+			sb_pool.shrink_to_fit();
+		}
 	};
 	class D2
 	{
 		public:
 		static std::vector<Sph_Bessel_Recursive::D2> sb_pool;
+		static void clear()
+		{
+			sb_pool.clear();
+			sb_pool.shrink_to_fit();
+		}
 	};
 };
 

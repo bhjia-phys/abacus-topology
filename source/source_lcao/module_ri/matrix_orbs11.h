@@ -30,6 +30,12 @@ class Matrix_Orbs11
 
     void init_radial_table(const bool cal_deri = true);
     void init_radial_table(const std::map<size_t, std::map<size_t, std::set<double>>>& Rs, const bool cal_deri = true); // unit: ucell.lat0
+    void clear()
+    {
+        this->center2_orb11_s.clear();
+        this->psb_ = nullptr;
+        this->MGT.reset();
+    }
 
     enum class Matrix_Order
     {

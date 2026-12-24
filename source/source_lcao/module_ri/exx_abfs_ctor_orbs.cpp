@@ -509,11 +509,12 @@ std::vector<std::vector<std::vector<double>>> Exx_Abfs::Construct_Orbs::get_mult
             {
                 const Numerical_Orbital_Lm& orb_lm = orb_in[T][L][N];
                 const int nr = orb_lm.getNr();
-                double* integrated_func = new double[nr];
-                for (size_t ir = 0; ir != nr; ++ir)
-                    integrated_func[ir] = orb_lm.getPsi(ir) * std::pow(orb_lm.getRadial(ir), 2 + L) / (2 * L + 1);
+                std::vector<double> integrated_func(static_cast<std::size_t>(nr));
+                for (int ir = 0; ir != nr; ++ir)
+                    integrated_func[static_cast<std::size_t>(ir)]
+                        = orb_lm.getPsi(ir) * std::pow(orb_lm.getRadial(ir), 2 + L) / (2 * L + 1);
 
-                ModuleBase::Integral::Simpson_Integral(nr, integrated_func, orb_lm.getRab(), multipole[T][L][N]);
+                ModuleBase::Integral::Simpson_Integral(nr, integrated_func.data(), orb_lm.getRab(), multipole[T][L][N]);
             }
         }
     }

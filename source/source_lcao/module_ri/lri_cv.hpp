@@ -95,6 +95,25 @@ void LRI_CV<Tdata>::set_index_abfs(
 	this->index_abfs = ModuleBase::Element_Basis_Index::construct_index( range_abfs, abfs_old_to_new );
 }
 
+template<typename Tdata>
+void LRI_CV<Tdata>::clear_working_memory()
+{
+	// Release heavy radial tables, cached real-space pair blocks, and copied
+	// orbital containers while preserving index_abfs/index_lcaos and Rcut metadata.
+	this->m_abfs_abfs.clear();
+	this->m_abfslcaos_lcaos.clear();
+	this->Vws.clear();
+	this->Cws.clear();
+	this->dVws.clear();
+	this->dCws.clear();
+	this->lcaos.clear();
+	this->lcaos.shrink_to_fit();
+	this->abfs.clear();
+	this->abfs.shrink_to_fit();
+	this->abfs_ccp.clear();
+	this->abfs_ccp.shrink_to_fit();
+}
+
 template <typename Tdata>
 double LRI_CV<Tdata>::cal_V_Rcut(const int it0, const int it1) {
     return this->abfs_ccp_rcut[it0] + this->lcaos_rcut[it1];

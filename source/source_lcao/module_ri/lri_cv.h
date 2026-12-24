@@ -46,6 +46,7 @@ public:
 	void set_index_abfs(
 		const std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> &abfs_in,
 		const ModuleBase::Element_Basis_Index::IndexPermutation &abfs_old_to_new = {});
+	void clear_working_memory();
 	inline std::map<TA,std::map<TAC,RI::Tensor<Tdata>>>
 	cal_Vs(
 		const UnitCell &ucell,
