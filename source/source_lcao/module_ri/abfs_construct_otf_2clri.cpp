@@ -12,11 +12,15 @@
 #ifdef __MPI
 #include <mpi.h>
 #endif
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -119,7 +123,7 @@ void sym_eigh(DenseMat& A, std::vector<double>& evals)
     }
 }
 
-// Solve SPD linear system A X = B via Cholesky (dpotrf_) + triangular substitution
+// Solve SPD linear system A X = B via Cholesky (dpotrf_) + BLAS-3 dtrsm_
 DenseMat solve_spd(DenseMat A, const DenseMat& B)
 {
     const int n = A.nrow;
@@ -144,35 +148,19 @@ DenseMat solve_spd(DenseMat A, const DenseMat& B)
     dpotrf_(&uplo, &n, A.ptr(), &lda, &info);
     if (info != 0)
     {
-        // Fallback to symmetric eigendecomposition pseudo-inverse if slightly ill-conditioned
-        DenseMat U = A;
-        // Restore symmetric A from B? No, caller only uses solve_spd on strictly SPD V + eta*V_diag.
+        // Caller only uses solve_spd on strictly SPD V + eta*V_diag.
         // If dpotrf fails, throw so we never silently corrupt coefficients.
         throw std::runtime_error("OTF_2cLRI::solve_spd dpotrf_ failed with info=" + std::to_string(info));
     }
-    // Forward substitution: L Y = B
-    for (int rhs = 0; rhs < nrhs; ++rhs)
-    {
-        for (int i = 0; i < n; ++i)
-        {
-            double s = X(i, rhs);
-            for (int k = 0; k < i; ++k)
-            {
-                s -= A(i, k) * X(k, rhs);
-            }
-            X(i, rhs) = s / A(i, i);
-        }
-        // Backward substitution: L^T X = Y
-        for (int i = n - 1; i >= 0; --i)
-        {
-            double s = X(i, rhs);
-            for (int k = i + 1; k < n; ++k)
-            {
-                s -= A(k, i) * X(k, rhs);
-            }
-            X(i, rhs) = s / A(i, i);
-        }
-    }
+    // Forward solve L Y = B and backward solve L^T X = Y via BLAS-3 dtrsm_
+    const char side = 'L';
+    const char trans_n = 'N';
+    const char trans_t = 'T';
+    const char diag = 'N';
+    const double one = 1.0;
+    const int ldb = n;
+    dtrsm_(&side, &uplo, &trans_n, &diag, &n, &nrhs, &one, A.ptr(), &lda, X.ptr(), &ldb);
+    dtrsm_(&side, &uplo, &trans_t, &diag, &n, &nrhs, &one, A.ptr(), &lda, X.ptr(), &ldb);
     return X;
 }
 
@@ -911,8 +899,14 @@ struct SpeciesData
         v_splines.resize(L_max + 1);
         M_moments.resize(L_max + 1);
 
+        std::exception_ptr init_exc = nullptr;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic)
+#endif
         for (int l = 0; l <= L_max; ++l)
         {
+            try
+            {
             std::vector<std::vector<double>> cand;
 
             // 1. On-site AO product overlap-PCA candidates (for l <= 2*l_max_orb)
@@ -1110,6 +1104,23 @@ struct SpeciesData
                 M_moments[l][q] = Ml;
                 v_splines[l][q].build(r_grid, vq);
             }
+            }
+            catch (...)
+            {
+#ifdef _OPENMP
+#pragma omp critical(OTF_2cLRI_species_init_exc)
+#endif
+                {
+                    if (!init_exc)
+                    {
+                        init_exc = std::current_exception();
+                    }
+                }
+            }
+        }
+        if (init_exc)
+        {
+            std::rethrow_exception(init_exc);
         }
 
         // Build flat pool indices
@@ -1349,37 +1360,89 @@ DenseMat solve_single_center_d0(const SpeciesData& sp,
         }
     }
 
-    // Solve per m-block using exact PSD pseudo-inverse (d=0 is unregularized)
+    // Solve per |m|-block using exact PSD pseudo-inverse (d=0 is unregularized).
+    // V_self is identical for +m and -m, so eigendecompose once per |m| and solve [A(+m), A(-m)].
     DenseMat C0(sp.n_pool, n_pairs, 0.0);
-    for (int m = -sp.L_max; m <= sp.L_max; ++m)
+    std::exception_ptr d0_exc = nullptr;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) if (!omp_in_parallel())
+#endif
+    for (int abs_m = 0; abs_m <= sp.L_max; ++abs_m)
     {
-        const auto& blk = sp.idx_m[m + sp.L_max];
-        const int nb = static_cast<int>(blk.size());
-        if (nb == 0)
+        try
         {
-            continue;
+            const auto& blk_pos = sp.idx_m[abs_m + sp.L_max];
+            const int nb = static_cast<int>(blk_pos.size());
+            if (nb == 0)
+            {
+                continue;
+            }
+            DenseMat Vb(nb, nb, 0.0);
+            for (int r = 0; r < nb; ++r)
+            {
+                for (int c = 0; c < nb; ++c)
+                {
+                    Vb(r, c) = sp.V_self(blk_pos[r], blk_pos[c]);
+                }
+            }
+            if (abs_m == 0)
+            {
+                DenseMat Ab(nb, n_pairs, 0.0);
+                for (int r = 0; r < nb; ++r)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        Ab(r, c) = A_A(blk_pos[r], c);
+                    }
+                }
+                DenseMat Cb = solve_psd_pinv(Vb, Ab, 1.0e-11);
+                for (int r = 0; r < nb; ++r)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        C0(blk_pos[r], c) = Cb(r, c);
+                    }
+                }
+            }
+            else
+            {
+                const auto& blk_neg = sp.idx_m[-abs_m + sp.L_max];
+                DenseMat Ab(nb, 2 * n_pairs, 0.0);
+                for (int r = 0; r < nb; ++r)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        Ab(r, c) = A_A(blk_pos[r], c);
+                        Ab(r, n_pairs + c) = A_A(blk_neg[r], c);
+                    }
+                }
+                DenseMat Cb = solve_psd_pinv(Vb, Ab, 1.0e-11);
+                for (int r = 0; r < nb; ++r)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        C0(blk_pos[r], c) = Cb(r, c);
+                        C0(blk_neg[r], c) = Cb(r, n_pairs + c);
+                    }
+                }
+            }
         }
-        DenseMat Vb(nb, nb, 0.0);
-        DenseMat Ab(nb, n_pairs, 0.0);
-        for (int r = 0; r < nb; ++r)
+        catch (...)
         {
-            for (int c = 0; c < nb; ++c)
+#ifdef _OPENMP
+#pragma omp critical(OTF_2cLRI_d0_exc)
+#endif
             {
-                Vb(r, c) = sp.V_self(blk[r], blk[c]);
-            }
-            for (int c = 0; c < n_pairs; ++c)
-            {
-                Ab(r, c) = A_A(blk[r], c);
-            }
-        }
-        DenseMat Cb = solve_psd_pinv(Vb, Ab, 1.0e-11);
-        for (int r = 0; r < nb; ++r)
-        {
-            for (int c = 0; c < n_pairs; ++c)
-            {
-                C0(blk[r], c) = Cb(r, c);
+                if (!d0_exc)
+                {
+                    d0_exc = std::current_exception();
+                }
             }
         }
+    }
+    if (d0_exc)
+    {
+        std::rethrow_exception(d0_exc);
     }
     return C0;
 }
@@ -1538,189 +1601,284 @@ DenseMat solve_two_center_shell(const SpeciesData& spA,
         }
 
         const int m_top = std::max(spA.L_max, spB.L_max);
+        std::exception_ptr m_exc = nullptr;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) if (!omp_in_parallel())
+#endif
         for (int m = -m_top; m <= m_top; ++m)
         {
-            std::vector<int> coupled_cols;
-            std::vector<std::vector<double>> coupled_prods;
-            for (const auto& kv : pair_by_m1m2)
+            try
             {
-                const double iphi = phi_triple_integral(m, kv.first.first, kv.first.second);
-                if (iphi == 0.0)
+                int nc = 0;
+                std::vector<std::pair<double, const std::vector<std::pair<int, std::vector<double>>>*>> coupled_groups;
+                for (const auto& kv : pair_by_m1m2)
+                {
+                    const double iphi = phi_triple_integral(m, kv.first.first, kv.first.second);
+                    if (iphi == 0.0)
+                    {
+                        continue;
+                    }
+                    coupled_groups.emplace_back(iphi, &kv.second);
+                    nc += static_cast<int>(kv.second.size());
+                }
+                if (nc == 0)
                 {
                     continue;
                 }
-                for (const auto& item : kv.second)
+                std::vector<int> coupled_cols;
+                coupled_cols.reserve(nc);
+                DenseMat P_mat(npts, nc, 0.0);
+                int col_idx = 0;
+                for (const auto& grp : coupled_groups)
                 {
-                    coupled_cols.push_back(item.first);
-                    std::vector<double> scaled(npts);
-                    for (int p = 0; p < npts; ++p)
+                    const double iphi = grp.first;
+                    for (const auto& item : *grp.second)
                     {
-                        scaled[p] = iphi * item.second[p];
+                        coupled_cols.push_back(item.first);
+                        const double* src_p = item.second.data();
+                        double* dst_p = P_mat.ptr() + static_cast<std::size_t>(col_idx) * npts;
+                        for (int p = 0; p < npts; ++p)
+                        {
+                            dst_p[p] = iphi * src_p[p];
+                        }
+                        ++col_idx;
                     }
-                    coupled_prods.push_back(std::move(scaled));
+                }
+
+                if (std::abs(m) <= spA.L_max)
+                {
+                    const auto& idx_m_A = spA.idx_m[m + spA.L_max];
+                    const int nrA = static_cast<int>(idx_m_A.size());
+                    if (nrA > 0)
+                    {
+                        DenseMat VA(nrA, npts, 0.0);
+                        int row = 0;
+                        for (int l = std::abs(m); l <= spA.L_max; ++l)
+                        {
+                            const int nq = spA.b_mat[l].ncol;
+                            const auto& pAm = P_A[l][m + l];
+                            for (int q = 0; q < nq; ++q)
+                            {
+                                for (int p = 0; p < npts; ++p)
+                                {
+                                    VA(row, p) = vA_m[l][q][p] * pAm[p];
+                                }
+                                ++row;
+                            }
+                        }
+                        DenseMat resA = matmul(VA, false, P_mat, false);
+                        for (int c = 0; c < nc; ++c)
+                        {
+                            const int col = coupled_cols[c];
+                            for (int r = 0; r < nrA; ++r)
+                            {
+                                A_A(idx_m_A[r], col) = resA(r, c);
+                            }
+                        }
+                    }
+                }
+
+                if (std::abs(m) <= spB.L_max)
+                {
+                    const auto& idx_m_B = spB.idx_m[m + spB.L_max];
+                    const int nrB = static_cast<int>(idx_m_B.size());
+                    if (nrB > 0)
+                    {
+                        DenseMat VB(nrB, npts, 0.0);
+                        int row = 0;
+                        for (int l = std::abs(m); l <= spB.L_max; ++l)
+                        {
+                            const int nq = spB.b_mat[l].ncol;
+                            const auto& pBm = P_B[l][m + l];
+                            for (int q = 0; q < nq; ++q)
+                            {
+                                for (int p = 0; p < npts; ++p)
+                                {
+                                    VB(row, p) = vB_m[l][q][p] * pBm[p];
+                                }
+                                ++row;
+                            }
+                        }
+                        DenseMat resB = matmul(VB, false, P_mat, false);
+                        for (int c = 0; c < nc; ++c)
+                        {
+                            const int col = coupled_cols[c];
+                            for (int r = 0; r < nrB; ++r)
+                            {
+                                A_B(idx_m_B[r], col) = resB(r, c);
+                            }
+                        }
+                    }
                 }
             }
-            const int nc = static_cast<int>(coupled_cols.size());
-            if (nc == 0)
+            catch (...)
+            {
+#ifdef _OPENMP
+#pragma omp critical(OTF_2cLRI_quad_m_exc)
+#endif
+                {
+                    if (!m_exc)
+                    {
+                        m_exc = std::current_exception();
+                    }
+                }
+            }
+        }
+        if (m_exc)
+        {
+            std::rethrow_exception(m_exc);
+        }
+    }
+
+    // 3. Solve regularized two-center Coulomb system per axial |m|-block
+    //    (V_pool + eta * diag(V_AA, V_BB)) C = A.
+    //    Both V_self and V_AB(d) depend only on |m|, so +m and -m share the exact
+    //    same SPD matrix Vb and Cholesky factor.
+    DenseMat C_pool(nA + nB, n_pairs, 0.0);
+    const int m_top = std::max(spA.L_max, spB.L_max);
+    std::exception_ptr spd_exc = nullptr;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) if (!omp_in_parallel())
+#endif
+    for (int abs_m = 0; abs_m <= m_top; ++abs_m)
+    {
+        try
+        {
+            std::vector<int> idxA_pos, idxB_pos;
+            if (abs_m <= spA.L_max)
+            {
+                idxA_pos = spA.idx_m[abs_m + spA.L_max];
+            }
+            if (abs_m <= spB.L_max)
+            {
+                idxB_pos = spB.idx_m[abs_m + spB.L_max];
+            }
+            const int na = static_cast<int>(idxA_pos.size());
+            const int nb = static_cast<int>(idxB_pos.size());
+            const int ntot = na + nb;
+            if (ntot == 0)
             {
                 continue;
             }
-            DenseMat P_mat(npts, nc, 0.0);
-            for (int c = 0; c < nc; ++c)
+            DenseMat Vb(ntot, ntot, 0.0);
+            const double diag_scale = 1.0 + cfg.eta;
+            for (int i = 0; i < na; ++i)
             {
-                for (int p = 0; p < npts; ++p)
+                for (int j = 0; j < na; ++j)
                 {
-                    P_mat(p, c) = coupled_prods[c][p];
+                    Vb(i, j) = diag_scale * spA.V_self(idxA_pos[i], idxA_pos[j]);
+                }
+                for (int j = 0; j < nb; ++j)
+                {
+                    const double v = V_AB(idxA_pos[i], idxB_pos[j]);
+                    Vb(i, na + j) = v;
+                    Vb(na + j, i) = v;
+                }
+            }
+            for (int i = 0; i < nb; ++i)
+            {
+                for (int j = 0; j < nb; ++j)
+                {
+                    Vb(na + i, na + j) = diag_scale * spB.V_self(idxB_pos[i], idxB_pos[j]);
                 }
             }
 
-            if (std::abs(m) <= spA.L_max)
+            if (abs_m == 0)
             {
-                std::vector<int> idx_m_A;
-                for (int l = std::abs(m); l <= spA.L_max; ++l)
+                DenseMat Ab(ntot, n_pairs, 0.0);
+                for (int i = 0; i < na; ++i)
                 {
-                    const auto& idx = spA.idx_lm[l][m + l];
-                    idx_m_A.insert(idx_m_A.end(), idx.begin(), idx.end());
-                }
-                const int nrA = static_cast<int>(idx_m_A.size());
-                if (nrA > 0)
-                {
-                    DenseMat VA(nrA, npts, 0.0);
-                    int row = 0;
-                    for (int l = std::abs(m); l <= spA.L_max; ++l)
+                    for (int c = 0; c < n_pairs; ++c)
                     {
-                        const int nq = spA.b_mat[l].ncol;
-                        const auto& pAm = P_A[l][m + l];
-                        for (int q = 0; q < nq; ++q)
-                        {
-                            for (int p = 0; p < npts; ++p)
-                            {
-                                VA(row, p) = vA_m[l][q][p] * pAm[p];
-                            }
-                            ++row;
-                        }
+                        Ab(i, c) = A_A(idxA_pos[i], c);
                     }
-                    DenseMat resA = matmul(VA, false, P_mat, false);
-                    for (int c = 0; c < nc; ++c)
+                }
+                for (int i = 0; i < nb; ++i)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
                     {
-                        const int col = coupled_cols[c];
-                        for (int r = 0; r < nrA; ++r)
-                        {
-                            A_A(idx_m_A[r], col) = resA(r, c);
-                        }
+                        Ab(na + i, c) = A_B(idxB_pos[i], c);
+                    }
+                }
+                DenseMat Cb = solve_spd(std::move(Vb), Ab);
+                for (int i = 0; i < na; ++i)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        C_pool(idxA_pos[i], c) = Cb(i, c);
+                    }
+                }
+                for (int i = 0; i < nb; ++i)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        C_pool(nA + idxB_pos[i], c) = Cb(na + i, c);
                     }
                 }
             }
-
-            if (std::abs(m) <= spB.L_max)
+            else
             {
-                std::vector<int> idx_m_B;
-                for (int l = std::abs(m); l <= spB.L_max; ++l)
+                std::vector<int> idxA_neg, idxB_neg;
+                if (abs_m <= spA.L_max)
                 {
-                    const auto& idx = spB.idx_lm[l][m + l];
-                    idx_m_B.insert(idx_m_B.end(), idx.begin(), idx.end());
+                    idxA_neg = spA.idx_m[-abs_m + spA.L_max];
                 }
-                const int nrB = static_cast<int>(idx_m_B.size());
-                if (nrB > 0)
+                if (abs_m <= spB.L_max)
                 {
-                    DenseMat VB(nrB, npts, 0.0);
-                    int row = 0;
-                    for (int l = std::abs(m); l <= spB.L_max; ++l)
+                    idxB_neg = spB.idx_m[-abs_m + spB.L_max];
+                }
+                DenseMat Ab(ntot, 2 * n_pairs, 0.0);
+                for (int i = 0; i < na; ++i)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
                     {
-                        const int nq = spB.b_mat[l].ncol;
-                        const auto& pBm = P_B[l][m + l];
-                        for (int q = 0; q < nq; ++q)
-                        {
-                            for (int p = 0; p < npts; ++p)
-                            {
-                                VB(row, p) = vB_m[l][q][p] * pBm[p];
-                            }
-                            ++row;
-                        }
+                        Ab(i, c) = A_A(idxA_pos[i], c);
+                        Ab(i, n_pairs + c) = A_A(idxA_neg[i], c);
                     }
-                    DenseMat resB = matmul(VB, false, P_mat, false);
-                    for (int c = 0; c < nc; ++c)
+                }
+                for (int i = 0; i < nb; ++i)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
                     {
-                        const int col = coupled_cols[c];
-                        for (int r = 0; r < nrB; ++r)
-                        {
-                            A_B(idx_m_B[r], col) = resB(r, c);
-                        }
+                        Ab(na + i, c) = A_B(idxB_pos[i], c);
+                        Ab(na + i, n_pairs + c) = A_B(idxB_neg[i], c);
                     }
+                }
+                DenseMat Cb = solve_spd(std::move(Vb), Ab);
+                for (int i = 0; i < na; ++i)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        C_pool(idxA_pos[i], c) = Cb(i, c);
+                        C_pool(idxA_neg[i], c) = Cb(i, n_pairs + c);
+                    }
+                }
+                for (int i = 0; i < nb; ++i)
+                {
+                    for (int c = 0; c < n_pairs; ++c)
+                    {
+                        C_pool(nA + idxB_pos[i], c) = Cb(na + i, c);
+                        C_pool(nA + idxB_neg[i], c) = Cb(na + i, n_pairs + c);
+                    }
+                }
+            }
+        }
+        catch (...)
+        {
+#ifdef _OPENMP
+#pragma omp critical(OTF_2cLRI_spd_exc)
+#endif
+            {
+                if (!spd_exc)
+                {
+                    spd_exc = std::current_exception();
                 }
             }
         }
     }
-
-    // 3. Solve regularized two-center Coulomb system per axial m-block
-    //    (V_pool + eta * diag(V_AA, V_BB)) C = A
-    DenseMat C_pool(nA + nB, n_pairs, 0.0);
-    const int m_top = std::max(spA.L_max, spB.L_max);
-    for (int m = -m_top; m <= m_top; ++m)
+    if (spd_exc)
     {
-        std::vector<int> idxA, idxB;
-        if (std::abs(m) <= spA.L_max)
-        {
-            idxA = spA.idx_m[m + spA.L_max];
-        }
-        if (std::abs(m) <= spB.L_max)
-        {
-            idxB = spB.idx_m[m + spB.L_max];
-        }
-        const int na = static_cast<int>(idxA.size());
-        const int nb = static_cast<int>(idxB.size());
-        const int ntot = na + nb;
-        if (ntot == 0)
-        {
-            continue;
-        }
-        DenseMat Vb(ntot, ntot, 0.0);
-        DenseMat Ab(ntot, n_pairs, 0.0);
-        const double diag_scale = 1.0 + cfg.eta;
-        for (int i = 0; i < na; ++i)
-        {
-            for (int j = 0; j < na; ++j)
-            {
-                Vb(i, j) = diag_scale * spA.V_self(idxA[i], idxA[j]);
-            }
-            for (int j = 0; j < nb; ++j)
-            {
-                const double v = V_AB(idxA[i], idxB[j]);
-                Vb(i, na + j) = v;
-                Vb(na + j, i) = v;
-            }
-            for (int c = 0; c < n_pairs; ++c)
-            {
-                Ab(i, c) = A_A(idxA[i], c);
-            }
-        }
-        for (int i = 0; i < nb; ++i)
-        {
-            for (int j = 0; j < nb; ++j)
-            {
-                Vb(na + i, na + j) = diag_scale * spB.V_self(idxB[i], idxB[j]);
-            }
-            for (int c = 0; c < n_pairs; ++c)
-            {
-                Ab(na + i, c) = A_B(idxB[i], c);
-            }
-        }
-
-        DenseMat Cb = solve_spd(Vb, Ab);
-        for (int i = 0; i < na; ++i)
-        {
-            for (int c = 0; c < n_pairs; ++c)
-            {
-                C_pool(idxA[i], c) = Cb(i, c);
-            }
-        }
-        for (int i = 0; i < nb; ++i)
-        {
-            for (int c = 0; c < n_pairs; ++c)
-            {
-                C_pool(nA + idxB[i], c) = Cb(na + i, c);
-            }
-        }
+        std::rethrow_exception(spd_exc);
     }
     return C_pool;
 }
@@ -2058,106 +2216,184 @@ std::vector<std::vector<std::vector<Numerical_Orbital_Lm>>> generate_abfs(
             }
         }
 
-        // Solve each representative shell (homonuclear & heteronuclear) and accumulate
-        for (const auto& sh : shells)
-        {
-            const auto& sdA = sp_data[sh.sp_a];
-            const auto& sdB = sp_data[sh.sp_b];
-            DenseMat Cp = solve_two_center_shell(sdA, sdB, sh.d, cfg, k_grid, k_weights);
-            const double n_pairs = static_cast<double>(sdA.n_orb * sdB.n_orb);
-            const int nA = sdA.n_pool;
+        // Solve each representative shell (homonuclear & heteronuclear) in parallel,
+        // storing per-shell covariance contributions and reducing in exact shell order
+        // so floating-point accumulation stays completely deterministic.
+        const std::size_t n_shells = shells.size();
+        std::vector<std::vector<DenseMat>> shell_M_a(n_shells);
+        std::vector<std::vector<DenseMat>> shell_M_b(n_shells);
+        std::exception_ptr shell_exc = nullptr;
 
-            if (sh.sp_a == sh.sp_b)
+#ifdef _OPENMP
+#pragma omp parallel for schedule(dynamic) if (n_shells > 1)
+#endif
+        for (std::size_t ish = 0; ish < n_shells; ++ish)
+        {
+            try
             {
-                for (int l = 0; l <= sdA.L_max; ++l)
+                const auto& sh = shells[ish];
+                const auto& sdA = sp_data[sh.sp_a];
+                const auto& sdB = sp_data[sh.sp_b];
+                DenseMat Cp = solve_two_center_shell(sdA, sdB, sh.d, cfg, k_grid, k_weights);
+                const double n_pairs = static_cast<double>(sdA.n_orb * sdB.n_orb);
+                const int nA = sdA.n_pool;
+
+                auto& contrib_a = shell_M_a[ish];
+                contrib_a.resize(sdA.L_max + 1);
+                if (sh.sp_a == sh.sp_b)
                 {
-                    const int nq = sdA.b_mat[l].ncol;
-                    if (nq == 0)
+                    for (int l = 0; l <= sdA.L_max; ++l)
                     {
-                        continue;
-                    }
-                    const double scale = 0.5 * sh.z_ab / (static_cast<double>(2 * l + 1) * n_pairs);
-                    for (int m = -l; m <= l; ++m)
-                    {
-                        const auto& idx = sdA.idx_lm[l][m + l];
-                        DenseMat CA(nq, Cp.ncol, 0.0), CB(nq, Cp.ncol, 0.0);
-                        for (int c = 0; c < Cp.ncol; ++c)
+                        const int nq = sdA.b_mat[l].ncol;
+                        if (nq == 0)
                         {
-                            for (int q = 0; q < nq; ++q)
+                            continue;
+                        }
+                        contrib_a[l] = DenseMat(nq, nq, 0.0);
+                        const double scale = 0.5 * sh.z_ab / (static_cast<double>(2 * l + 1) * n_pairs);
+                        for (int m = -l; m <= l; ++m)
+                        {
+                            const auto& idx = sdA.idx_lm[l][m + l];
+                            DenseMat CA(nq, Cp.ncol, 0.0), CB(nq, Cp.ncol, 0.0);
+                            for (int c = 0; c < Cp.ncol; ++c)
                             {
-                                CA(q, c) = Cp(idx[q], c);
-                                CB(q, c) = Cp(nA + idx[q], c);
+                                for (int q = 0; q < nq; ++q)
+                                {
+                                    CA(q, c) = Cp(idx[q], c);
+                                    CB(q, c) = Cp(nA + idx[q], c);
+                                }
+                            }
+                            DenseMat ccA = matmul(CA, false, CA, true, scale);
+                            DenseMat ccB = matmul(CB, false, CB, true, scale);
+                            for (int j = 0; j < nq; ++j)
+                            {
+                                for (int i = 0; i < nq; ++i)
+                                {
+                                    contrib_a[l](i, j) += ccA(i, j) + ccB(i, j);
+                                }
                             }
                         }
-                        DenseMat ccA = matmul(CA, false, CA, true, scale);
-                        DenseMat ccB = matmul(CB, false, CB, true, scale);
-                        for (int j = 0; j < nq; ++j)
+                    }
+                }
+                else
+                {
+                    for (int l = 0; l <= sdA.L_max; ++l)
+                    {
+                        const int nq = sdA.b_mat[l].ncol;
+                        if (nq == 0)
                         {
-                            for (int i = 0; i < nq; ++i)
+                            continue;
+                        }
+                        contrib_a[l] = DenseMat(nq, nq, 0.0);
+                        const double scale = sh.z_ab / (static_cast<double>(2 * l + 1) * n_pairs);
+                        for (int m = -l; m <= l; ++m)
+                        {
+                            const auto& idx = sdA.idx_lm[l][m + l];
+                            DenseMat CA(nq, Cp.ncol, 0.0);
+                            for (int c = 0; c < Cp.ncol; ++c)
                             {
-                                M_accum[sh.sp_a][l](i, j) += ccA(i, j) + ccB(i, j);
+                                for (int q = 0; q < nq; ++q)
+                                {
+                                    CA(q, c) = Cp(idx[q], c);
+                                }
+                            }
+                            DenseMat ccA = matmul(CA, false, CA, true, scale);
+                            for (int j = 0; j < nq; ++j)
+                            {
+                                for (int i = 0; i < nq; ++i)
+                                {
+                                    contrib_a[l](i, j) += ccA(i, j);
+                                }
+                            }
+                        }
+                    }
+                    auto& contrib_b = shell_M_b[ish];
+                    contrib_b.resize(sdB.L_max + 1);
+                    for (int l = 0; l <= sdB.L_max; ++l)
+                    {
+                        const int nq = sdB.b_mat[l].ncol;
+                        if (nq == 0)
+                        {
+                            continue;
+                        }
+                        contrib_b[l] = DenseMat(nq, nq, 0.0);
+                        const double scale = sh.z_ba / (static_cast<double>(2 * l + 1) * n_pairs);
+                        for (int m = -l; m <= l; ++m)
+                        {
+                            const auto& idx = sdB.idx_lm[l][m + l];
+                            DenseMat CB(nq, Cp.ncol, 0.0);
+                            for (int c = 0; c < Cp.ncol; ++c)
+                            {
+                                for (int q = 0; q < nq; ++q)
+                                {
+                                    CB(q, c) = Cp(nA + idx[q], c);
+                                }
+                            }
+                            DenseMat ccB = matmul(CB, false, CB, true, scale);
+                            for (int j = 0; j < nq; ++j)
+                            {
+                                for (int i = 0; i < nq; ++i)
+                                {
+                                    contrib_b[l](i, j) += ccB(i, j);
+                                }
                             }
                         }
                     }
                 }
             }
-            else
+            catch (...)
             {
-                for (int l = 0; l <= sdA.L_max; ++l)
+#ifdef _OPENMP
+#pragma omp critical(OTF_2cLRI_shells_exc)
+#endif
                 {
-                    const int nq = sdA.b_mat[l].ncol;
-                    if (nq == 0)
+                    if (!shell_exc)
                     {
-                        continue;
-                    }
-                    const double scale = sh.z_ab / (static_cast<double>(2 * l + 1) * n_pairs);
-                    for (int m = -l; m <= l; ++m)
-                    {
-                        const auto& idx = sdA.idx_lm[l][m + l];
-                        DenseMat CA(nq, Cp.ncol, 0.0);
-                        for (int c = 0; c < Cp.ncol; ++c)
-                        {
-                            for (int q = 0; q < nq; ++q)
-                            {
-                                CA(q, c) = Cp(idx[q], c);
-                            }
-                        }
-                        DenseMat ccA = matmul(CA, false, CA, true, scale);
-                        for (int j = 0; j < nq; ++j)
-                        {
-                            for (int i = 0; i < nq; ++i)
-                            {
-                                M_accum[sh.sp_a][l](i, j) += ccA(i, j);
-                            }
-                        }
+                        shell_exc = std::current_exception();
                     }
                 }
+            }
+        }
+        if (shell_exc)
+        {
+            std::rethrow_exception(shell_exc);
+        }
+
+        // Deterministic reduction in shell index order
+        for (std::size_t ish = 0; ish < n_shells; ++ish)
+        {
+            const auto& sh = shells[ish];
+            const auto& sdA = sp_data[sh.sp_a];
+            for (int l = 0; l <= sdA.L_max; ++l)
+            {
+                const int nq = sdA.b_mat[l].ncol;
+                if (nq == 0 || shell_M_a[ish][l].empty())
+                {
+                    continue;
+                }
+                for (int j = 0; j < nq; ++j)
+                {
+                    for (int i = 0; i < nq; ++i)
+                    {
+                        M_accum[sh.sp_a][l](i, j) += shell_M_a[ish][l](i, j);
+                    }
+                }
+            }
+            if (sh.sp_a != sh.sp_b)
+            {
+                const auto& sdB = sp_data[sh.sp_b];
                 for (int l = 0; l <= sdB.L_max; ++l)
                 {
                     const int nq = sdB.b_mat[l].ncol;
-                    if (nq == 0)
+                    if (nq == 0 || shell_M_b[ish][l].empty())
                     {
                         continue;
                     }
-                    const double scale = sh.z_ba / (static_cast<double>(2 * l + 1) * n_pairs);
-                    for (int m = -l; m <= l; ++m)
+                    for (int j = 0; j < nq; ++j)
                     {
-                        const auto& idx = sdB.idx_lm[l][m + l];
-                        DenseMat CB(nq, Cp.ncol, 0.0);
-                        for (int c = 0; c < Cp.ncol; ++c)
+                        for (int i = 0; i < nq; ++i)
                         {
-                            for (int q = 0; q < nq; ++q)
-                            {
-                                CB(q, c) = Cp(nA + idx[q], c);
-                            }
-                        }
-                        DenseMat ccB = matmul(CB, false, CB, true, scale);
-                        for (int j = 0; j < nq; ++j)
-                        {
-                            for (int i = 0; i < nq; ++i)
-                            {
-                                M_accum[sh.sp_b][l](i, j) += ccB(i, j);
-                            }
+                            M_accum[sh.sp_b][l](i, j) += shell_M_b[ish][l](i, j);
                         }
                     }
                 }
