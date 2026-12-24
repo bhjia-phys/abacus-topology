@@ -505,20 +505,109 @@ void Center2_Orb::Orb11::build_radial_tables(const std::vector<Orb11*>& orbitals
                 else
 #endif
                 {
-                    BlasConnector::gemm_cm('T',
-                                           'N',
-                                           columns,
-                                           count,
-                                           kmesh,
-                                           1.0,
-                                           table_ptr,
-                                           kmesh,
-                                           input_ptr,
-                                           kmesh,
-                                           0.0,
-                                           output_ptr,
-                                           columns,
-                                           base_device::AbacusDevice_t::CpuDevice);
+#ifdef _OPENMP
+                    const int max_threads = omp_in_parallel() ? 1 : omp_get_max_threads();
+#else
+                    const int max_threads = 1;
+#endif
+                    const std::size_t work = static_cast<std::size_t>(columns) * static_cast<std::size_t>(count)
+                                             * static_cast<std::size_t>(kmesh);
+                    if (max_threads > 1 && work >= 65536)
+                    {
+                        if (columns >= count && columns >= 16)
+                        {
+                            constexpr int col_align = 8; // 64-byte cache line of doubles
+                            const int num_chunks = (columns + col_align - 1) / col_align;
+                            const int nthreads = std::min(max_threads, num_chunks);
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nthreads)
+#endif
+                            {
+#ifdef _OPENMP
+                                const int tid = omp_get_thread_num();
+                                const int nt = omp_get_num_threads();
+#else
+                                const int tid = 0;
+                                const int nt = 1;
+#endif
+                                const int chunk_begin = static_cast<int>((static_cast<std::size_t>(num_chunks) * tid) / nt);
+                                const int chunk_end = static_cast<int>((static_cast<std::size_t>(num_chunks) * (tid + 1)) / nt);
+                                const int c0 = chunk_begin * col_align;
+                                const int c1 = std::min(columns, chunk_end * col_align);
+                                const int mc = c1 - c0;
+                                if (mc > 0)
+                                {
+                                    BlasConnector::gemm_cm('T',
+                                                           'N',
+                                                           mc,
+                                                           count,
+                                                           kmesh,
+                                                           1.0,
+                                                           table_ptr + static_cast<std::size_t>(c0) * kmesh,
+                                                           kmesh,
+                                                           input_ptr,
+                                                           kmesh,
+                                                           0.0,
+                                                           output_ptr + c0,
+                                                           columns,
+                                                           base_device::AbacusDevice_t::CpuDevice);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            const int nthreads = std::min(max_threads, count);
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nthreads)
+#endif
+                            {
+#ifdef _OPENMP
+                                const int tid = omp_get_thread_num();
+                                const int nt = omp_get_num_threads();
+#else
+                                const int tid = 0;
+                                const int nt = 1;
+#endif
+                                const int n0 = static_cast<int>((static_cast<std::size_t>(count) * tid) / nt);
+                                const int n1 = static_cast<int>((static_cast<std::size_t>(count) * (tid + 1)) / nt);
+                                const int nc = n1 - n0;
+                                if (nc > 0)
+                                {
+                                    BlasConnector::gemm_cm('T',
+                                                           'N',
+                                                           columns,
+                                                           nc,
+                                                           kmesh,
+                                                           1.0,
+                                                           table_ptr,
+                                                           kmesh,
+                                                           input_ptr + static_cast<std::size_t>(n0) * kmesh,
+                                                           kmesh,
+                                                           0.0,
+                                                           output_ptr + static_cast<std::size_t>(n0) * columns,
+                                                           columns,
+                                                           base_device::AbacusDevice_t::CpuDevice);
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        BlasConnector::gemm_cm('T',
+                                               'N',
+                                               columns,
+                                               count,
+                                               kmesh,
+                                               1.0,
+                                               table_ptr,
+                                               kmesh,
+                                               input_ptr,
+                                               kmesh,
+                                               0.0,
+                                               output_ptr,
+                                               columns,
+                                               base_device::AbacusDevice_t::CpuDevice);
+                    }
                 }
 #ifdef __CUDA
                 if (use_gpu)
@@ -532,6 +621,9 @@ void Center2_Orb::Orb11::build_radial_tables(const std::vector<Orb11*>& orbitals
 #endif
                 if (cal_deri)
                 {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if (!omp_in_parallel() && count >= 8)
+#endif
                     for (int it = 0; it < count; ++it)
                     {
                         double* values = tasks[start + it].values;
@@ -546,6 +638,9 @@ void Center2_Orb::Orb11::build_radial_tables(const std::vector<Orb11*>& orbitals
                 }
                 else
                 {
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if (!omp_in_parallel() && count >= 8)
+#endif
                     for (int it = 0; it < count; ++it)
                     {
                         std::memcpy(tasks[start + it].values + radial_start,
@@ -564,25 +659,35 @@ void Center2_Orb::Orb11::build_radial_tables(const std::vector<Orb11*>& orbitals
                 kpow[ik] = std::pow(kpoint[ik], l);
             }
             const double pref = ModuleBase::FOUR_PI / ModuleBase::Mathzone_Add1::dualfac(2 * l + 1);
-            std::vector<double> integrand(kmesh);
-            for (const RadialTask& task: tasks)
+            const std::size_t ntasks = tasks.size();
+#ifdef _OPENMP
+#pragma omp parallel if (!omp_in_parallel() && ntasks >= 8)
+#endif
             {
-                const Orb11* orbital = task.orbital;
-                const RadialPairPointers pair = select_radial_product(orbital->nA, orbital->nB);
-                if (pair.left && pair.right)
+                std::vector<double> integrand(kmesh);
+#ifdef _OPENMP
+#pragma omp for schedule(static)
+#endif
+                for (std::size_t it = 0; it < ntasks; ++it)
                 {
-                    for (int ik = 0; ik < kmesh; ++ik)
+                    const RadialTask& task = tasks[it];
+                    const Orb11* orbital = task.orbital;
+                    const RadialPairPointers pair = select_radial_product(orbital->nA, orbital->nB);
+                    if (pair.left && pair.right)
                     {
-                        integrand[ik] = pair.left[ik] * pair.right[ik] * kpow[ik];
+                        for (int ik = 0; ik < kmesh; ++ik)
+                        {
+                            integrand[ik] = pair.left[ik] * pair.right[ik] * kpow[ik];
+                        }
                     }
+                    else
+                    {
+                        std::fill_n(integrand.data(), kmesh, 0.0);
+                    }
+                    double integral = 0.0;
+                    ModuleBase::Integral::Simpson_Integral(kmesh, integrand.data(), dk, integral);
+                    task.values[0] = pref * integral;
                 }
-                else
-                {
-                    std::fill_n(integrand.data(), kmesh, 0.0);
-                }
-                double integral = 0.0;
-                ModuleBase::Integral::Simpson_Integral(kmesh, integrand.data(), dk, integral);
-                task.values[0] = pref * integral;
             }
         }
     }
