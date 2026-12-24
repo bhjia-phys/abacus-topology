@@ -78,6 +78,61 @@ void Center2_Orb::init_Table_Spherical_Bessel(const int Lmax_used,
     psb->cal_jlx(Lmax_used+1, Rmesh, kmesh);                // +1 for drs needs psb.jlx[l+1]. Peize Lin update 2025-12-27
 }
 
+namespace
+{
+constexpr int overlap_job = 1;
+constexpr int kinetic_job = 2;
+
+std::vector<double> radial_product(const int job, const Numerical_Orbital_Lm& n1, const Numerical_Orbital_Lm& n2)
+{
+    const int kmesh = n1.getNk();
+    std::vector<double> k1_dot_k2(kmesh, 0.0);
+    switch (job)
+    {
+    case overlap_job:
+        if (!n1.get_psif().empty() && !n2.get_psi_k2().empty())
+        {
+            for (int ik = 0; ik < kmesh; ik++)
+            {
+                k1_dot_k2[ik] = n1.getPsif(ik) * n2.getPsi_k2(ik);
+            }
+        }
+        else if (!n1.get_psi_k().empty() && !n2.get_psi_k().empty())
+        {
+            for (int ik = 0; ik < kmesh; ik++)
+            {
+                k1_dot_k2[ik] = n1.getPsi_k(ik) * n2.getPsi_k(ik);
+            }
+        }
+        else if (!n1.get_psi_k2().empty() && !n2.get_psif().empty())
+        {
+            for (int ik = 0; ik < kmesh; ik++)
+            {
+                k1_dot_k2[ik] = n1.getPsi_k2(ik) * n2.getPsif(ik);
+            }
+        }
+        break;
+
+    case kinetic_job:
+        for (int ik = 0; ik < kmesh; ik++)
+        {
+            k1_dot_k2[ik] = n1.getPsi_k2(ik) * n2.getPsi_k2(ik);
+        }
+        break;
+    }
+    return k1_dot_k2;
+}
+} // namespace
+
+double Center2_Orb::overlap_at_origin(const Numerical_Orbital_Lm& left, const Numerical_Orbital_Lm& right)
+{
+    // At R = 0 only the monopole survives and j0(0) = 1.
+    std::vector<double> product = radial_product(overlap_job, left, right);
+    double integral = 0.0;
+    ModuleBase::Integral::Simpson_Integral(left.getNk(), product.data(), left.getDk(), integral);
+    return integral * ModuleBase::FOUR_PI;
+}
+
 // Peize Lin accelerate 2017-10-02
 void Center2_Orb::cal_ST_Phi12_R(const int& job,
                                  const int& l,
@@ -102,41 +157,7 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
     const double* kpoint = n1.getKpoint();
     const double dk = n1.getDk();
 
-    std::vector<double> k1_dot_k2(kmesh, 0.0);
-    // Peize Lin change 2017-12-12
-    switch (job)
-    {
-    case 1: // calculate overlap
-        if (!n1.get_psif().empty() && !n2.get_psi_k2().empty())
-        {
-            for (int ik = 0; ik < kmesh; ik++)
-            {
-                k1_dot_k2[ik] = n1.getPsif(ik) * n2.getPsi_k2(ik);
-            }
-        }
-        else if (!n1.get_psi_k().empty() && !n2.get_psi_k().empty())
-        {
-            for (int ik = 0; ik < kmesh; ik++)
-            {
-                k1_dot_k2[ik] = n1.getPsi_k(ik) * n2.getPsi_k(ik);
-            }
-        }
-        else if (!n1.get_psi_k2().empty() && !n2.get_psif().empty())
-        {
-            for (int ik = 0; ik < kmesh; ik++)
-            {
-                k1_dot_k2[ik] = n1.getPsi_k2(ik) * n2.getPsif(ik);
-            }
-        }
-        break;
-
-    case 2: // calculate kinetic energy
-        for (int ik = 0; ik < kmesh; ik++)
-        {
-            k1_dot_k2[ik] = n1.getPsi_k2(ik) * n2.getPsi_k2(ik);
-        }
-        break;
-    }
+    const std::vector<double> k1_dot_k2 = radial_product(job, n1, n2);
 
     // Pre-fold Simpson 1/3 integration weights (1, 4, 2, ..., 4, 1) * dk / 3
     // into k1_dot_k2 so each radial point evaluates via BLAS ddot_ with zero allocations.
@@ -246,40 +267,7 @@ void Center2_Orb::cal_ST_Phi12_R(const int& job,
     const double* kpoint = n1.getKpoint();
     const double dk = n1.getDk();
 
-    std::vector<double> k1_dot_k2(kmesh, 0.0);
-    switch (job)
-    {
-    case 1: // calculate overlap
-        if (!n1.get_psif().empty() && !n2.get_psi_k2().empty())
-        {
-            for (int ik = 0; ik < kmesh; ik++)
-            {
-                k1_dot_k2[ik] = n1.getPsif(ik) * n2.getPsi_k2(ik);
-            }
-        }
-        else if (!n1.get_psi_k().empty() && !n2.get_psi_k().empty())
-        {
-            for (int ik = 0; ik < kmesh; ik++)
-            {
-                k1_dot_k2[ik] = n1.getPsi_k(ik) * n2.getPsi_k(ik);
-            }
-        }
-        else if (!n1.get_psi_k2().empty() && !n2.get_psif().empty())
-        {
-            for (int ik = 0; ik < kmesh; ik++)
-            {
-                k1_dot_k2[ik] = n1.getPsi_k2(ik) * n2.getPsif(ik);
-            }
-        }
-        break;
-
-    case 2: // calculate kinetic energy
-        for (int ik = 0; ik < kmesh; ik++)
-        {
-            k1_dot_k2[ik] = n1.getPsi_k2(ik) * n2.getPsi_k2(ik);
-        }
-        break;
-    }
+    const std::vector<double> k1_dot_k2 = radial_product(job, n1, n2);
 
     const double w_end = dk / 3.0;
     const double w_odd = (4.0 * dk) / 3.0;

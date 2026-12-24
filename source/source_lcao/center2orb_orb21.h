@@ -34,6 +34,15 @@ class Center2_Orb::Orb21
     static ProductOrbitals build_nA_map(const Numerical_Orbital_Lm& nA1_in, const Numerical_Orbital_Lm& nA2_in);
 
     void init_radial_table(const bool cal_deri = true);
+
+    /// Prepare shared product orbitals for direct same-center overlaps at R = 0.
+    /// Each pointer must be non-null and the two factors must share a radial grid over their common range.
+    static void prepare_origin(const std::vector<Orb21*>& orbitals);
+
+    /// Evaluate all magnetic components directly at R = 0 without a two-center table.
+    /// Requires prepared products (see prepare_origin), a matching k mesh and initialized Gaunt coefficients.
+    std::vector<double> overlap_at_origin() const;
+
     /// Selective calls retain previously populated entries for the same orbitals.
     void init_radial_table(const std::set<size_t>& radials, const bool cal_deri = true); // unit: Bohr/MOT.dr
 
