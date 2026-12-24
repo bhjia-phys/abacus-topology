@@ -13,6 +13,26 @@ AddTest(
 )
 if(ENABLE_LCAO)
   AddTest(
+    TARGET MODULE_RI_exx_spin_pair_test
+    LIBS base parameter device
+    SOURCES exx_spin_pair_test.cpp
+  )
+  AddTest(
+    TARGET MODULE_RI_exx_distribution_test
+    LIBS base parameter device
+    SOURCES exx_distribution_test.cpp
+            ../exx_distribution.cpp
+            ../../../source_base/test/mpi_test_main.cpp
+  )
+  if(ENABLE_MPI)
+    add_test(
+      NAME MODULE_RI_exx_distribution_mpi
+      COMMAND mpirun -np 4 ./MODULE_RI_exx_distribution_test
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+    set_tests_properties(MODULE_RI_exx_distribution_mpi PROPERTIES PROCESSORS 4)
+  endif()
+  AddTest(
     TARGET MODULE_RI_lri_cv_test
     LIBS base parameter device
     SOURCES lri_cv_cache_test.cpp

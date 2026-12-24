@@ -6,6 +6,7 @@
 #ifndef EWALD_VQ_H
 #define EWALD_VQ_H
 
+#include "exx_distribution.h"
 #include "lri_cv.h"
 #include "direct_2d_coulomb.h"
 #include "ewald_tail_utils.h"
@@ -75,7 +76,9 @@ class Ewald_Vq
         const int& ewald_dimension_in = 3,
         const ModuleBase::Element_Basis_Index::IndexPermutation& abfs_old_to_new = {});
 
-    void init_ions(const UnitCell& ucell, const std::array<Tcell, Ndim>& period_Vs_NAO);
+    void init_ions(const UnitCell& ucell,
+                   const std::array<Tcell, Ndim>& period_Vs_NAO,
+                   const ExxDistribution::Lists* partition = nullptr);
     void clear_working_memory();
 
     inline double get_exact_ccp_rmesh_times() const { return this->exact_ccp_rmesh_times; }

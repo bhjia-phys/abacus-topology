@@ -24,6 +24,7 @@ if (ENABLE_LIBRI)
         exx_opt_orb.cpp
         gaussian_abfs.cpp
         singular_value.cpp
+        exx_distribution.cpp
         exx_lri_detail.cpp
     )
   endif()

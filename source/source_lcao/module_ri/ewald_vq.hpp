@@ -518,21 +518,30 @@ void Ewald_Vq<Tdata>::init_direct(
 }
 
 template <typename Tdata>
-void Ewald_Vq<Tdata>::init_ions(const UnitCell& ucell, const std::array<Tcell, Ndim>& period_Vs_NAO)
+void Ewald_Vq<Tdata>::init_ions(const UnitCell& ucell,
+                                const std::array<Tcell, Ndim>& period_Vs_NAO,
+                                const ExxDistribution::Lists* partition)
 {
     ModuleBase::TITLE("Ewald_Vq", "init_ions");
     ModuleBase::timer::start("Ewald_Vq", "init_ions");
 
-    // The bare and Gaussian real-space maps are subtracted locally below.
-    // Enumerate both with the bare-Coulomb period so every common key has the
-    // same MPI owner; the Gaussian cutoff is still applied when building it.
-    const std::pair<std::vector<TA>, std::vector<std::vector<std::pair<TA, std::array<Tcell, Ndim>>>>> list_As_Vs
-        = EwaldVqDetail::distribute_common_realspace_tasks(this->mpi_comm,
-                                                          this->atoms_vec,
-                                                          period_Vs_NAO);
+    if (partition != nullptr)
+    {
+        ExxDistribution::assign_ewald(*partition, this->list_A0, this->list_A1);
+    }
+    else
+    {
+        // The bare and Gaussian real-space maps are subtracted locally below.
+        // Enumerate both with the bare-Coulomb period so every common key has the
+        // same MPI owner; the Gaussian cutoff is still applied when building it.
+        const std::pair<std::vector<TA>, std::vector<std::vector<std::pair<TA, std::array<Tcell, Ndim>>>>> list_As_Vs
+            = EwaldVqDetail::distribute_common_realspace_tasks(this->mpi_comm,
+                                                              this->atoms_vec,
+                                                              period_Vs_NAO);
 
-    this->list_A0 = list_As_Vs.first;
-    this->list_A1 = list_As_Vs.second[0];
+        this->list_A0 = list_As_Vs.first;
+        this->list_A1 = list_As_Vs.second[0];
+    }
 
     const std::array<int, 1> Nks = {this->nks0};
     const std::pair<std::vector<TA>, std::vector<std::vector<std::pair<TA, TK>>>> list_As_Vq

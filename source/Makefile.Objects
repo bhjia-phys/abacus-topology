@@ -825,6 +825,7 @@ OBJS_MODULE_RI=conv_coulomb_pot_k.o\
       symm_rotation.o\
       symm_rot_out.o\
       gaussian_abfs.o\
+      exx_distribution.o\
       exx_lri_detail.o\
       singular_value.o\
 
